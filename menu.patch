@@ -1,16 +1,18 @@
 diff --git a/src/slic3r/GUI/MainFrame.cpp b/src/slic3r/GUI/MainFrame.cpp
+index f773b27..750a2a2 100644
 --- a/src/slic3r/GUI/MainFrame.cpp
 +++ b/src/slic3r/GUI/MainFrame.cpp
-@@ -74,6 +74,8 @@
+@@ -74,6 +74,9 @@
  #include "DailyTips.hpp"
  
  #ifdef _WIN32
 +#include <wx/busyinfo.h>
 +#include <wx/stdpaths.h>
++#include "slic3r/Utils/UndoRedo.hpp"
  #include <dbt.h>
  #include <shlobj.h>
  #include <shellapi.h>
-@@ -1795,20 +1797,18 @@ wxBoxSizer* MainFrame::create_side_tools()
+@@ -1795,20 +1798,18 @@ wxBoxSizer* MainFrame::create_side_tools()
      //     });
      // });
  
@@ -42,7 +44,7 @@ diff --git a/src/slic3r/GUI/MainFrame.cpp b/src/slic3r/GUI/MainFrame.cpp
  
      m_print_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event)
          {
-@@ -1846,7 +1846,7 @@ wxBoxSizer* MainFrame::create_side_tools()
+@@ -1846,7 +1847,7 @@ wxBoxSizer* MainFrame::create_side_tools()
                   wxPostEvent(m_plater, SimpleEvent(EVT_GLTOOLBAR_PRINT_MULTI_MACHINE));*/
          });
  
@@ -51,7 +53,7 @@ diff --git a/src/slic3r/GUI/MainFrame.cpp b/src/slic3r/GUI/MainFrame.cpp
          {
              SidePopup* p = new SidePopup(this);
              SideButton* slice_all_btn = new SideButton(p, _L("Slice all"), "");
-@@ -1873,6 +1873,58 @@ wxBoxSizer* MainFrame::create_side_tools()
+@@ -1873,6 +1874,68 @@ wxBoxSizer* MainFrame::create_side_tools()
                  });
              p->append_button(slice_all_btn);
              p->append_button(slice_plate_btn);
@@ -61,7 +63,7 @@ diff --git a/src/slic3r/GUI/MainFrame.cpp b/src/slic3r/GUI/MainFrame.cpp
 +            remote->Bind(wxEVT_BUTTON, [this, p, prepare_flow](wxCommandEvent&) {
 +                p->Dismiss();
 +                if (!m_plater || m_plater->only_gcode_mode() || m_plater->using_exported_file() ||
-+                    m_plater->is_background_process_slicing() || !prepare_flow())
++                    m_plater->is_background_process_slicing() || m_plater->is_export_gcode_scheduled() || !prepare_flow())
 +                    return;
 +
 +                m_plater->exit_gizmo();
@@ -87,6 +89,7 @@ diff --git a/src/slic3r/GUI/MainFrame.cpp b/src/slic3r/GUI/MainFrame.cpp
 +                    wxMessageBox("Cannot export the project.", "server", wxOK | wxICON_ERROR, this);
 +                    return;
 +                }
++                const auto revision = m_plater->undo_redo_stack_main().active_snapshot_time();
 +                wxArrayString output, errors;
 +                long status;
 +                {
@@ -103,10 +106,165 @@ diff --git a/src/slic3r/GUI/MainFrame.cpp b/src/slic3r/GUI/MainFrame.cpp
 +                }
 +                if (!errors.IsEmpty())
 +                    wxMessageBox(errors[0], "server", wxOK | wxICON_WARNING, this);
-+                start_new_slicer(&preview);
++                try {
++                    if (m_plater->undo_redo_stack_main().active_snapshot_time() == revision &&
++                        m_plater->load_server_preview(preview, index))
++                        return;
++                } catch (const std::exception &e) {
++                    wxMessageBox(from_u8(e.what()) + "\n" + preview, "Slice on server", wxOK | wxICON_ERROR, this);
++                    return;
++                }
++                wxMessageBox("Could not attach the preview to the active plate. The result is saved in:\n" + preview,
++                             "Slice on server", wxOK | wxICON_WARNING, this);
 +            });
 +            p->append_button(remote);
 +#endif
              p->Popup(m_slice_btn);
          }
      );
+diff --git a/src/slic3r/GUI/Plater.cpp b/src/slic3r/GUI/Plater.cpp
+index e8894df..45c5a45 100644
+--- a/src/slic3r/GUI/Plater.cpp
++++ b/src/slic3r/GUI/Plater.cpp
+@@ -48,6 +48,7 @@
+ #include <boost/uuid/uuid_io.hpp>
+ 
+ #include <wx/sizer.h>
++#include <wx/file.h>
+ #include <wx/stattext.h>
+ #include <wx/button.h>
+ #include <wx/bmpcbox.h>
+@@ -19222,6 +19223,93 @@ void Plater::extract_config_from_project()
+         load_files({ into_path(input_file) }, LoadStrategy::LoadConfig);
+ }
+ 
++static void update_imported_filament_totals(Print& current_print, const GCodeProcessorResult* current_result)
++{
++    const auto& ps = current_result->print_statistics;
++    double total_cost = 0.0;
++    double total_used_filament = 0.0;
++    double total_weight = 0.0;
++    for (auto volume : ps.total_volumes_per_extruder) {
++        size_t extruder_id = volume.first;
++        double density = current_result->filament_densities.at(extruder_id);
++        double cost = current_result->filament_costs.at(extruder_id);
++        double diameter = current_result->filament_diameters.at(extruder_id);
++        double s        = PI * sqr(0.5 * diameter);
++        total_used_filament += volume.second / s;
++        double weight = volume.second * density * 0.001;
++        total_weight += weight;
++        total_cost += weight * cost * 0.001;
++    }
++    current_print.print_statistics().total_cost = total_cost;
++    current_print.print_statistics().total_used_filament = total_used_filament;
++    current_print.print_statistics().total_weight = total_weight;
++}
++
++#ifdef _WIN32
++bool Plater::load_server_preview(const wxString& filename, int plate_index)
++{
++    if (p->is_slicing_in_progress() || is_export_gcode_scheduled() || only_gcode_mode() || using_exported_file() ||
++        p->partplate_list.get_curr_plate_index() != plate_index || !is_plate_sliceable(plate_index))
++        return false;
++
++    // Bind the print and preview to the active plate, just like local slicing.
++    const unsigned state = p->update_background_process(true);
++    if (state & priv::UPDATE_BACKGROUND_PROCESS_INVALID)
++        return false;
++
++    wxBusyCursor busy;
++    PartPlate* plate = p->partplate_list.get_curr_plate();
++    const std::string path = plate->get_tmp_gcode_path();
++    {
++        // Stream only the requested plate to Orca's own temporary G-code path.
++        // Never use an archive member name as a disk path.
++        const std::string entry = "Metadata/plate_" + std::to_string(plate_index + 1) + ".gcode";
++        mz_zip_archive archive{};
++        if (!open_zip_reader(&archive, into_u8(filename)))
++            return false;
++        Slic3r::ScopeGuard close([&] { close_zip_reader(&archive); });
++        const int file = mz_zip_reader_locate_file(&archive, entry.c_str(), nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE);
++        wxTempFile output(from_u8(path));
++        auto write = [](void* dest, mz_uint64, const void* data, size_t size) -> size_t {
++            return static_cast<wxTempFile*>(dest)->Write(data, size) ? size : 0;
++        };
++        if (file < 0 || !output.IsOpened() || !mz_zip_reader_extract_to_callback(&archive, file, write, &output, 0))
++            return false;
++
++        reset_gcode_toolpaths();
++        if (!output.Commit())
++            return false;
++    }
++
++    // Use the existing G-code parser with the plate's XY offset. Opening the
++    // archive as a project here would discard the user's editable model.
++    Print& print = *plate->fff_print();
++    auto* result = plate->get_slice_result();
++    plate->update_slice_result_valid_state(false);
++    print.set_gcode_file_invalidated();
++    result->reset();
++    print.is_BBL_printer() = wxGetApp().preset_bundle->is_bbl_vendor();
++    print.export_gcode_from_previous_file(path, result);
++    if (result->moves.empty())
++        return false;
++    auto& stats = print.print_statistics();
++    stats = PrintStatistics();
++    stats.estimated_normal_print_time = get_time_dhms(result->print_statistics.modes.front().time);
++    stats.total_toolchanges = result->print_statistics.total_filamentchanges;
++    stats.filament_stats = result->print_statistics.model_volumes_per_extruder;
++    update_imported_filament_totals(print, result);
++    print.set_gcode_file_ready();
++    plate->update_slice_result_valid_state(true);
++    p->partplate_list.set_filament_group_dirty(false);
++    p->m_slice_all = false;
++    p->preview->set_skip_toolpath_preview(false);
++    p->preview->reload_print(false);
++    select_view_3D("Preview", true);
++    p->main_frame->update_slice_print_status(MainFrame::eEventSliceUpdate);
++    return true;
++}
++#endif
++
+ void Plater::load_gcode()
+ {
+     // Ask user for a gcode file name.
+@@ -19319,24 +19407,7 @@ void Plater::load_gcode(const wxString& filename)
+ 
+     //BBS: add cost info when drag in gcode
+     //Snapmaker: add weight, filament length info
+-    auto& ps = current_result->print_statistics;
+-    double total_cost = 0.0;
+-    double total_used_filament = 0.0;
+-    double total_weight = 0.0;
+-    for (auto volume : ps.total_volumes_per_extruder) {
+-        size_t extruder_id = volume.first;
+-        double density = current_result->filament_densities.at(extruder_id);
+-        double cost = current_result->filament_costs.at(extruder_id);
+-        double diameter = current_result->filament_diameters.at(extruder_id);
+-        double s        = PI * sqr(0.5 * diameter);
+-        total_used_filament += volume.second / s;
+-        double weight = volume.second * density * 0.001;
+-        total_weight += weight;
+-        total_cost += weight * cost * 0.001;
+-    }
+-    current_print.print_statistics().total_cost = total_cost;
+-    current_print.print_statistics().total_used_filament = total_used_filament;
+-    current_print.print_statistics().total_weight = total_weight;
++    update_imported_filament_totals(current_print, current_result);
+ 
+     current_print.set_gcode_file_ready();
+ 
+diff --git a/src/slic3r/GUI/Plater.hpp b/src/slic3r/GUI/Plater.hpp
+index 68d72ec..efd8941 100644
+--- a/src/slic3r/GUI/Plater.hpp
++++ b/src/slic3r/GUI/Plater.hpp
+@@ -353,6 +353,9 @@ public:
+     void extract_config_from_project();
+     void load_gcode();
+     void load_gcode(const wxString& filename);
++#ifdef _WIN32
++    bool load_server_preview(const wxString& filename, int plate_index);
++#endif
+     void reload_gcode_from_disk();
+     // rebuild the gcode preview with the current pipeline preference
+     void reload_gcode_preview();
