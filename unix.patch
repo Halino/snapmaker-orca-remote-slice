@@ -1,5 +1,5 @@
 diff --git a/src/slic3r/GUI/MainFrame.cpp b/src/slic3r/GUI/MainFrame.cpp
-index 17bad7c..e3710ca 100644
+index ee08e21..a513f1e 100644
 --- a/src/slic3r/GUI/MainFrame.cpp
 +++ b/src/slic3r/GUI/MainFrame.cpp
 @@ -73,7 +73,6 @@
@@ -70,7 +70,7 @@ index 17bad7c..e3710ca 100644
 +                const wxString client = config + "/Orca-U1/orca-u1";
 +#endif
                  if (!wxFileExists(client)) {
-                     wxMessageBox("Missing " + client, "server", wxOK | wxICON_ERROR, this);
+                     wxMessageBox("Cannot find " + client, "Slice on server", wxOK | wxICON_ERROR, this);
                      return;
 @@ -2021,7 +2031,6 @@ wxBoxSizer* MainFrame::create_side_tools()
                               "Slice on server", wxOK | wxICON_WARNING, this);

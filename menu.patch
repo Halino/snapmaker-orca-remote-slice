@@ -1,5 +1,5 @@
 diff --git a/src/slic3r/GUI/MainFrame.cpp b/src/slic3r/GUI/MainFrame.cpp
-index f773b27..17bad7c 100644
+index f773b27..ee08e21 100644
 --- a/src/slic3r/GUI/MainFrame.cpp
 +++ b/src/slic3r/GUI/MainFrame.cpp
 @@ -74,6 +74,15 @@
@@ -31,7 +31,7 @@ index f773b27..17bad7c 100644
 +    const int gap = dialog.FromDIP(16);
 +    auto* layout = new wxBoxSizer(wxVERTICAL);
 +    auto* header = new wxBoxSizer(wxHORIZONTAL);
-+    auto* stage = new wxStaticText(&dialog, wxID_ANY, "Connessione al server...", wxDefaultPosition,
++    auto* stage = new wxStaticText(&dialog, wxID_ANY, "Connecting to server...", wxDefaultPosition,
 +                                   wxDefaultSize, wxST_ELLIPSIZE_END | wxST_NO_AUTORESIZE);
 +    stage->SetFont(stage->GetFont().Bold());
 +    auto* percent = new wxStaticText(&dialog, wxID_ANY, "100%", wxDefaultPosition, wxDefaultSize, wxALIGN_RIGHT | wxST_NO_AUTORESIZE);
@@ -42,8 +42,8 @@ index f773b27..17bad7c 100644
 +    layout->Add(header, 0, wxEXPAND | wxALL, gap);
 +    auto* gauge = new wxGauge(&dialog, wxID_ANY, 100, wxDefaultPosition, dialog.FromDIP(wxSize(410, 12)), wxGA_SMOOTH);
 +    layout->Add(gauge, 0, wxEXPAND | wxLEFT | wxRIGHT, gap);
-+    auto* info = new wxStaticText(&dialog, wxID_ANY, "Piatto", wxDefaultPosition, wxDefaultSize, wxST_NO_AUTORESIZE);
-+    auto* resources = new wxStaticText(&dialog, wxID_ANY, "In attesa dei dati del server", wxDefaultPosition,
++    auto* info = new wxStaticText(&dialog, wxID_ANY, "Plate", wxDefaultPosition, wxDefaultSize, wxST_NO_AUTORESIZE);
++    auto* resources = new wxStaticText(&dialog, wxID_ANY, "Waiting for server statistics", wxDefaultPosition,
 +                                       wxDefaultSize, wxST_ELLIPSIZE_END | wxST_NO_AUTORESIZE);
 +    layout->Add(info, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, gap);
 +    layout->AddSpacer(gap / 2);
@@ -59,7 +59,7 @@ index f773b27..17bad7c 100644
 +    bool pulse = true;
 +    auto refresh = [&] {
 +        const long seconds = elapsed.Time() / 1000;
-+        info->SetLabel(wxString::Format("Piatto %d     |     3MF %.2f MiB     |     Tempo %02ld:%02ld",
++        info->SetLabel(wxString::Format("Plate %d     |     3MF %.2f MiB     |     Elapsed %02ld:%02ld",
 +                                        plate, size_mib, seconds / 60, seconds % 60));
 +        if (pulse)
 +            gauge->Pulse();
@@ -171,7 +171,7 @@ index f773b27..17bad7c 100644
 +                const auto &paths = wxStandardPaths::Get();
 +                const wxString client = wxFileName(paths.GetExecutablePath()).GetPath() + "\\OrcaRemote\\orca-u1.exe";
 +                if (!wxFileExists(client)) {
-+                    wxMessageBox("Missing " + client, "server", wxOK | wxICON_ERROR, this);
++                    wxMessageBox("Cannot find " + client, "Slice on server", wxOK | wxICON_ERROR, this);
 +                    return;
 +                }
 +                const wxString stem = wxString::Format("U1-p%d-", index + 1) + wxDateTime::Now().Format("%Y%m%d-%H%M%S");
@@ -181,7 +181,7 @@ index f773b27..17bad7c 100644
 +                if (m_plater->export_3mf(snapshot, strategy) != 0) {
 +                    if (wxFileExists(from_path(snapshot)))
 +                        wxRemoveFile(from_path(snapshot));
-+                    wxMessageBox("Cannot export the project.", "server", wxOK | wxICON_ERROR, this);
++                    wxMessageBox("Cannot export the project.", "Slice on server", wxOK | wxICON_ERROR, this);
 +                    return;
 +                }
 +                const auto revision = m_plater->undo_redo_stack_main().active_snapshot_time();
@@ -193,13 +193,13 @@ index f773b27..17bad7c 100644
 +                wxRemoveFile(from_path(snapshot));
 +                if (status != 0 || !wxFileExists(preview)) {
 +                    wxMessageBox(diagnostic.empty() ? wxString("Remote slicing failed.") : diagnostic,
-+                                 "server", wxOK | wxICON_ERROR, this);
++                                 "Slice on server", wxOK | wxICON_ERROR, this);
 +                    return;
 +                }
 +                if (!diagnostic.empty())
-+                    wxMessageBox(diagnostic, "server", wxOK | wxICON_WARNING, this);
++                    wxMessageBox(diagnostic, "Slice on server", wxOK | wxICON_WARNING, this);
 +                try {
-+                    wxBusyInfo busy(wxString::Format("Caricamento anteprima del piatto %d...", index + 1), this);
++                    wxBusyInfo busy(wxString::Format("Loading preview for plate %d...", index + 1), this);
 +                    if (m_plater->undo_redo_stack_main().active_snapshot_time() == revision &&
 +                        m_plater->load_server_preview(preview, index))
 +                        return;
