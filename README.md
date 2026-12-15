@@ -1,0 +1,107 @@
+# Remote slicing for Snapmaker Orca 2.4.2
+
+[Guida in italiano](GUIDA.md) · [Download Windows x64](https://github.com/Halino/snapmaker-orca-remote-slice/releases/download/v2.4.2-remote-beta.1/OrcaRemote-2.4.2-Windows-x64.zip) · [All downloads and checksums](https://github.com/Halino/snapmaker-orca-remote-slice/releases/tag/v2.4.2-remote-beta.1) · [Build from source](BUILD.md)
+
+Choose **Slice on server** from the [arrow next to Slice plate](docs/menu.png). Orca sends a copy of the project to your Linux server, which slices the selected plate. The toolpaths open in **Preview** in the same window. Switch back to **Prepare** to keep editing. The main slicing button still runs locally.
+
+**Unofficial beta for Snapmaker U1 and [Snapmaker Orca 2.4.2](https://github.com/Snapmaker/OrcaSlicer/releases/tag/v2.4.2) only.** Use a Linux x86-64 server with Docker Compose v2 on a trusted network. The progress panel uses Italian labels. No print starts automatically.
+
+| Desktop | What you get | What has been checked |
+| --- | --- | --- |
+| Windows x64 installer or portable | Replacement DLL and helper | Original launcher under Wine 10, four-colour preview, editing and slicing again. Native Windows and physical printing are still unverified. |
+| Linux x86-64 and ARM64 | [Source patches and helper](PLATFORMS.md) | Transfers on x86-64 and emulated ARM64. The graphical builds still need testing. |
+| macOS Intel and Apple Silicon | [Source patches and Universal helper](PLATFORMS.md) | Both architectures are present. No native build of the graphical app or Mac runtime test yet. |
+
+![Four-colour test plate with toolpaths, filament use and estimated print time in the original Orca window under Wine](docs/preview.png)
+
+## What runs where
+
+| Component | Purpose |
+| --- | --- |
+| `Snapmaker_Orca.dll` | Adds the menu item, progress panel and in-place preview. Keep the original launcher. |
+| `OrcaRemote/orca-u1.exe` | Authenticates with a client certificate, uploads the project and saves the sliced archive in Documents. |
+| [Docker service](server/) | Runs Snapmaker's Linux 2.4.2 CLI on the CPU. Reads live progress from Orca and reports container RAM and CPU use where cgroup v2 is available. |
+
+The full project, including all plates, goes to the server. Only the selected plate is sliced. Both ends use mutual TLS. The application stores each job in a temporary RAM filesystem and removes it when finished. Local output files remain in Documents. Use a trusted private network and protect client keys. Only send projects you trust.
+
+## 1. Set up the Linux server
+
+Install Git, Docker with Compose v2, curl and OpenSSL. Run the following in Bash as a user with Docker access and sudo for the group change. Enter the server's stable LAN IPv4 address when prompted. The server IP becomes part of the certificate and the client reads it from there.
+
+```bash
+(
+set -eu
+umask 022
+git clone --branch v2.4.2-remote-beta.1 --depth 1 https://github.com/Halino/snapmaker-orca-remote-slice.git
+cd snapmaker-orca-remote-slice/server
+umask 077
+read -r -p "Server LAN IPv4 address: " ORCA_BIND_IP
+mkdir -m 700 tls "$HOME/Orca-U1"
+script="$PWD/generate-cert.sh"
+(cd tls && sh "$script" server "$ORCA_BIND_IP")
+printf 'ORCA_BIND_IP=%s\n' "$ORCA_BIND_IP" > .env
+(cd "$HOME/Orca-U1" && sh "$script" client)
+cp tls/server.crt "$HOME/Orca-U1/"
+cp "$HOME/Orca-U1/client.crt" tls/
+sudo chgrp 10001 tls tls/server.key tls/server.crt tls/client.crt
+chmod 750 tls
+chmod 640 tls/server.key tls/server.crt tls/client.crt
+docker compose config -q
+docker compose up -d --build --wait
+docker compose ps
+curl -fsS --noproxy '*' --cacert tls/server.crt --cert "$HOME/Orca-U1/client.crt" --key "$HOME/Orca-U1/client.key" "https://$ORCA_BIND_IP:19443/health"
+)
+```
+
+The last command should return `Snapmaker Orca 2.4.2 / U1`. This first-time procedure expects new directories. It generates an independent key pair for each side. The container runs as UID/GID 10001. The server private key stays in `server/tls`. The client folder contains only `server.crt`, `client.crt` and `client.key`. Move it to the Windows user profile using a secure transfer, then remove the transfer copy or store it securely. For later Compose commands, enter `snapmaker-orca-remote-slice/server`.
+
+The default limits are 4 CPUs and 12 GiB of RAM, including temporary files. Adjust `ORCA_CPUS` and `ORCA_MEMORY` in `server/.env` for larger jobs, leaving headroom for the OS and other services. For example, on a sufficiently large host use `ORCA_CPUS=8` and `ORCA_MEMORY=32g`. Apply changes with `docker compose up -d --wait` while idle. Restrict TCP 19443 to the clients that need it. Keep the service off the public Internet.
+
+For Komodo, put the entire `server` directory on the target host, including the local `.env` and `tls/` created there. Use a stack with **Files on host**, `docker-compose.yml` and **Run build**. No Komodo account or agent is needed for plain Docker Compose.
+
+## 2. Update the installed Windows application
+
+1. Download [OrcaRemote-2.4.2-Windows-x64.zip](https://github.com/Halino/snapmaker-orca-remote-slice/releases/download/v2.4.2-remote-beta.1/OrcaRemote-2.4.2-Windows-x64.zip). In PowerShell, compare the result of `Get-FileHash .\OrcaRemote-2.4.2-Windows-x64.zip` with [SHA256SUMS.txt](https://github.com/Halino/snapmaker-orca-remote-slice/releases/download/v2.4.2-remote-beta.1/SHA256SUMS.txt) and extract the ZIP. Both custom binaries are unsigned. The separate DLL asset is for an existing installation with the matching helper.
+2. Transfer the entire personal `Orca-U1` directory created above to `%LOCALAPPDATA%\Orca-U1`. For example, in PowerShell, replace the username and server address in `scp -r user@SERVER_IP:Orca-U1 "$env:LOCALAPPDATA"`. Keep these files private and separate from Program Files.
+3. Close all Orca windows. Open the directory containing `snapmaker-orca.exe`, normally `C:\Program Files\Snapmaker_Orca`. In PowerShell, verify the original DLL before installing for the first time.
+
+```powershell
+(Get-FileHash .\Snapmaker_Orca.dll -Algorithm SHA256).Hash
+```
+
+The stock DLL from the official 2.4.2 installer has SHA-256 `35181A58F49F765EAE126639A399F1961117F126F69FCA2A2897E20C23A38F57`. Stop if it does not match. Keep a backup named `Snapmaker_Orca.dll.original-2.4.2`. When upgrading this mod keep that original backup and save the previous modified DLL separately.
+
+4. Copy the **contents** of the ZIP's `Snapmaker_Orca` folder next to the original launcher. Confirm the Windows administrator prompt for the copy if needed. The installed files should be arranged as follows.
+
+```text
+Snapmaker_Orca/
+  snapmaker-orca.exe                 original launcher
+  Snapmaker_Orca.dll                 replacement
+  Snapmaker_Orca.dll.original-2.4.2  backup
+  OrcaRemote/
+    orca-u1.exe
+```
+
+## 3. Check the preview
+
+Open a U1 project or add a cube to an empty plate. Click the arrow next to **Slice plate** and choose **Slice on server**. The modal panel shows the plate, input size, elapsed time, stage, percentage and server resource use. It can stay at the same percentage while a long step runs. CPU is expressed in equivalent cores. The percentage comes from Orca. It measures the server calculation, excluding the download and local rendering.
+
+The result is also saved as `U1-p<plate>-<date>-<time>.gcode.3mf` in Documents. Check toolpaths and object positions, return to **Prepare**, change the model and slice again. Inspect actual tool and filament assignments before printing. Upstream 2.4.2 can write `1 1 1 1` in [filament_maps](https://github.com/Snapmaker/OrcaSlicer/blob/v2.4.2/src/libslic3r/Format/bbs_3mf.cpp#L7983-L7991) even for a four-tool G-code file.
+
+## Troubleshooting and rollback
+
+| Symptom | Check |
+| --- | --- |
+| Missing menu or helper | Verify the DLL version, the folder layout and that the original launcher was restarted. Update both files as a pair. |
+| Connection or certificate failure | Check the IP, TCP 19443 and the three files in the personal directory. Check `docker compose logs --tail 20 slicer`. |
+| HTTP 409 | Only one job runs at a time. Retry after it completes. |
+| HTTP 413, 422 or 504 | Upload a complete unsliced U1 project up to 512 MiB, without post-processing scripts. Check the returned error and available container memory. Slicing has a 30-minute limit. |
+| Preview could not be attached | Keep the current project open. The downloaded archive is still in Documents if transfer succeeded. Check the active plate and project state. |
+
+Certificates last 730 days. Regenerate both pairs in fresh private directories before expiry or when changing the server IP. Exchange the public certificates and restart the service. After a client key leak replace the client pair and the server's trusted client certificate. The system accepts a single trusted client certificate.
+
+To undo the modification, close Orca, move the modified DLL aside, restore the original DLL under its original name and remove the added helper. Restore the original before upgrading Orca. Stop the Linux service with `docker compose down` from the server directory if no longer needed.
+
+## Source and license
+
+Modified on 15 December 2026. This project is independent of Snapmaker. The patch and service are provided under [GNU AGPL v3](LICENSE.txt). See [BUILD.md](BUILD.md) for the corresponding source, pinned upstream revisions and build steps. The helper also includes the [Go runtime notice](windows/LICENSE-Go.txt).

@@ -1,5 +1,11 @@
 name: Snapmaker Orca 2.4.2 x64
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      recipient:
+        description: 'Public age recipient (age1...). Never enter a private key.'
+        type: string
+        required: true
 permissions:
   contents: read
 concurrency: windows-dll
@@ -7,7 +13,13 @@ jobs:
   build:
     runs-on: windows-2022
     timeout-minutes: 345
+    env:
+      AGE_RECIPIENT: ${{ inputs.recipient }}
     steps:
+      - name: Validate encryption recipient
+        shell: pwsh
+        run: |
+          if ($env:AGE_RECIPIENT -cnotmatch '^age1[0-9a-z]{58}$') { throw 'Enter a public age X25519 recipient' }
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -76,7 +88,7 @@ jobs:
           if ((Get-FileHash age.zip).Hash -ne '127128b0b996b289f83515cf623665c720260cbfbb3546fbf5954e5f50b7b45f') { throw 'age hash mismatch' }
           Expand-Archive age.zip -DestinationPath tools
           $age = Get-ChildItem tools -Filter age.exe -Recurse | Select-Object -First 1
-          & $age.FullName -r age1nxe7r5hct3gq50l4htv5uslr6c4kthgk3smuyzuyy7z4drnjh50qczy7rz -o orca-dll.age .\src\build\src\Release\Snapmaker_Orca.dll
+          & $age.FullName -r $env:AGE_RECIPIENT -o orca-dll.age .\src\build\src\Release\Snapmaker_Orca.dll
           if ($LASTEXITCODE) { exit 1 }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

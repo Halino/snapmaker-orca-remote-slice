@@ -1,0 +1,24 @@
+services:
+  slicer:
+    build: .
+    image: orca-u1:2.4.2
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${ORCA_BIND_IP:?Set ORCA_BIND_IP to the server IPv4 address}:19443:9443"
+    volumes:
+      - ./tls:/run/orca:ro
+    read_only: true
+    tmpfs:
+      - /tmp:size=6g,mode=1777,noexec,nosuid,nodev
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: ${ORCA_CPUS:-4}
+    mem_limit: ${ORCA_MEMORY:-12g}
+    pids_limit: 192
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1',9443),3).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

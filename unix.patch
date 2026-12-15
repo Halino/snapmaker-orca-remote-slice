@@ -1,0 +1,116 @@
+diff --git a/src/slic3r/GUI/MainFrame.cpp b/src/slic3r/GUI/MainFrame.cpp
+index 17bad7c..e3710ca 100644
+--- a/src/slic3r/GUI/MainFrame.cpp
++++ b/src/slic3r/GUI/MainFrame.cpp
+@@ -73,7 +73,6 @@
+ #include "Widgets/WebView.hpp"
+ #include "DailyTips.hpp"
+ 
+-#ifdef _WIN32
+ #include <wx/busyinfo.h>
+ #include <wx/gauge.h>
+ #include <wx/process.h>
+@@ -83,6 +82,7 @@
+ #include <wx/timer.h>
+ #include <wx/txtstrm.h>
+ #include "slic3r/Utils/UndoRedo.hpp"
++#ifdef _WIN32
+ #include <dbt.h>
+ #include <shlobj.h>
+ #include <shellapi.h>
+@@ -1761,7 +1761,6 @@ bool MainFrame::can_reslice() const
+     return (m_plater != nullptr) && !m_plater->model().objects.empty();
+ }
+ 
+-#ifdef _WIN32
+ static int run_server_slice(wxWindow* parent, const wxString& command, int plate, double size_mib, wxString& diagnostic)
+ {
+     wxDialog dialog(parent, wxID_ANY, "Slice on server", wxDefaultPosition, wxDefaultSize, wxCAPTION | wxBORDER_SIMPLE);
+@@ -1833,7 +1832,11 @@ static int run_server_slice(wxWindow* parent, const wxString& command, int plate
+         dialog.EndModal(wxID_OK);
+     });
+     dialog.CallAfter([&] {
+-        if (wxExecute(command, wxEXEC_ASYNC | wxEXEC_HIDE_CONSOLE, &process) <= 0)
++        int flags = wxEXEC_ASYNC;
++#ifdef _WIN32
++        flags |= wxEXEC_HIDE_CONSOLE;
++#endif
++        if (wxExecute(command, flags, &process) <= 0)
+             dialog.EndModal(wxID_CANCEL);
+         else
+             timer.Start(250);
+@@ -1841,7 +1844,6 @@ static int run_server_slice(wxWindow* parent, const wxString& command, int plate
+     dialog.ShowModal();
+     return status;
+ }
+-#endif
+ 
+ wxBoxSizer* MainFrame::create_side_tools()
+ {
+@@ -1962,7 +1964,6 @@ wxBoxSizer* MainFrame::create_side_tools()
+                 });
+             p->append_button(slice_all_btn);
+             p->append_button(slice_plate_btn);
+-#ifdef _WIN32
+             auto *remote = new SideButton(p, "Slice on server");
+             remote->SetCornerRadius(0);
+             remote->Bind(wxEVT_BUTTON, [this, p, prepare_flow](wxCommandEvent&) {
+@@ -1979,7 +1980,16 @@ wxBoxSizer* MainFrame::create_side_tools()
+                     return;
+ 
+                 const auto &paths = wxStandardPaths::Get();
++#ifdef _WIN32
+                 const wxString client = wxFileName(paths.GetExecutablePath()).GetPath() + "\\OrcaRemote\\orca-u1.exe";
++#elif defined(__APPLE__)
++                const wxString client = wxGetHomeDir() + "/Library/Application Support/Orca-U1/orca-u1";
++#else
++                wxString config;
++                if (!wxGetEnv("XDG_CONFIG_HOME", &config) || !config.StartsWith("/"))
++                    config = wxGetHomeDir() + "/.config";
++                const wxString client = config + "/Orca-U1/orca-u1";
++#endif
+                 if (!wxFileExists(client)) {
+                     wxMessageBox("Missing " + client, "server", wxOK | wxICON_ERROR, this);
+                     return;
+@@ -2021,7 +2031,6 @@ wxBoxSizer* MainFrame::create_side_tools()
+                              "Slice on server", wxOK | wxICON_WARNING, this);
+             });
+             p->append_button(remote);
+-#endif
+             p->Popup(m_slice_btn);
+         }
+     );
+diff --git a/src/slic3r/GUI/Plater.cpp b/src/slic3r/GUI/Plater.cpp
+index 45c5a45..7f3e13c 100644
+--- a/src/slic3r/GUI/Plater.cpp
++++ b/src/slic3r/GUI/Plater.cpp
+@@ -19245,7 +19245,6 @@ static void update_imported_filament_totals(Print& current_print, const GCodePro
+     current_print.print_statistics().total_weight = total_weight;
+ }
+ 
+-#ifdef _WIN32
+ bool Plater::load_server_preview(const wxString& filename, int plate_index)
+ {
+     if (p->is_slicing_in_progress() || is_export_gcode_scheduled() || only_gcode_mode() || using_exported_file() ||
+@@ -19308,7 +19307,6 @@ bool Plater::load_server_preview(const wxString& filename, int plate_index)
+     p->main_frame->update_slice_print_status(MainFrame::eEventSliceUpdate);
+     return true;
+ }
+-#endif
+ 
+ void Plater::load_gcode()
+ {
+diff --git a/src/slic3r/GUI/Plater.hpp b/src/slic3r/GUI/Plater.hpp
+index efd8941..faea5e7 100644
+--- a/src/slic3r/GUI/Plater.hpp
++++ b/src/slic3r/GUI/Plater.hpp
+@@ -353,9 +353,7 @@ public:
+     void extract_config_from_project();
+     void load_gcode();
+     void load_gcode(const wxString& filename);
+-#ifdef _WIN32
+     bool load_server_preview(const wxString& filename, int plate_index);
+-#endif
+     void reload_gcode_from_disk();
+     // rebuild the gcode preview with the current pipeline preference
+     void reload_gcode_preview();

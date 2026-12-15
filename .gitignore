@@ -1,0 +1,16 @@
+.env
+tls/
+*.key
+*.crt
+*.pem
+*.agekey
+*.3mf
+*.gcode
+*.exe
+*.dll
+*.zip
+/orca-u1
+/orca-intel
+/orca-arm
+/src/
+__pycache__/
