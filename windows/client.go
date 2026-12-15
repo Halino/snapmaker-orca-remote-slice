@@ -25,27 +25,6 @@ import (
 	"time"
 )
 
-var stages = map[string]string{
-	"Loading files":                  "Lettura del progetto",
-	"Start to load files":            "Lettura del progetto",
-	"Loading files finished":         "Progetto caricato",
-	"Prepare slicing":                "Preparazione del piatto",
-	"Slicing begins":                 "Avvio dello slicing",
-	"Generating walls":               "Generazione delle pareti",
-	"Generating infill regions":      "Calcolo delle aree di riempimento",
-	"Generating infill toolpath":     "Calcolo dei percorsi di riempimento",
-	"Checking support necessity":     "Verifica dei supporti",
-	"Generating support":             "Generazione dei supporti",
-	"Generating skirt & brim":        "Generazione di skirt e brim",
-	"Detect overhangs for auto-lift": "Analisi delle sporgenze",
-	"Optimizing toolpath":            "Ottimizzazione dei percorsi",
-	"Generating G-code":              "Generazione del G-code",
-	"Slicing finished":               "Slicing completato",
-	"Generate thumbnails":            "Generazione delle miniature",
-	"Exporting 3mf":                  "Esportazione del 3MF",
-	"All done, Success":              "Risultato pronto",
-}
-
 func progress(code int, header textproto.MIMEHeader) error {
 	var update struct {
 		Percent    int
@@ -57,11 +36,8 @@ func progress(code int, header textproto.MIMEHeader) error {
 		update.Percent < 0 || update.Percent > 100 || update.Stage == "" {
 		return nil
 	}
-	stage := stages[update.Stage]
-	if stage == "" {
-		stage = strings.Join(strings.Fields(update.Stage), " ")
-	}
-	resources := "Slicing sul server"
+	stage := strings.Join(strings.Fields(update.Stage), " ")
+	resources := "Slicing on server"
 	if update.RAM > 0 {
 		resources = fmt.Sprintf("RAM %.2f GiB", float64(update.RAM)/(1<<30))
 		if update.Limit > 0 {
@@ -69,7 +45,7 @@ func progress(code int, header textproto.MIMEHeader) error {
 		}
 	}
 	if update.Cores != nil {
-		resources += fmt.Sprintf("     |     CPU %.1f core", *update.Cores)
+		resources += fmt.Sprintf("     |     CPU %.1f cores", *update.Cores)
 	}
 	fmt.Printf("%d\t%s\t%s\n", update.Percent, stage, resources)
 	return nil
@@ -77,10 +53,10 @@ func progress(code int, header textproto.MIMEHeader) error {
 
 func request(dir, input, output string, plate int) (string, error) {
 	if plate < 1 || plate > 99 {
-		return "", errors.New("numero piatto non valido")
+		return "", errors.New("plate number must be between 1 and 99")
 	}
 	if !strings.EqualFold(filepath.Ext(input), ".3mf") || strings.HasSuffix(strings.ToLower(input), ".gcode.3mf") {
-		return "", errors.New("scegli il progetto .3mf da elaborare")
+		return "", errors.New("select an unsliced .3mf project")
 	}
 	file, err := os.Open(input)
 	if err != nil {
@@ -92,7 +68,7 @@ func request(dir, input, output string, plate int) (string, error) {
 		return "", err
 	}
 	if !stat.Mode().IsRegular() || stat.Size() == 0 || stat.Size() > 512<<20 {
-		return "", errors.New("progetto vuoto o maggiore di 512 MiB")
+		return "", errors.New("the project is empty or exceeds 512 MiB")
 	}
 	cert, err := tls.LoadX509KeyPair(filepath.Join(dir, "client.crt"), filepath.Join(dir, "client.key"))
 	if err != nil {
@@ -104,11 +80,11 @@ func request(dir, input, output string, plate int) (string, error) {
 	}
 	block, _ := pem.Decode(serverPEM)
 	if block == nil || block.Type != "CERTIFICATE" {
-		return "", errors.New("certificato server non valido")
+		return "", errors.New("invalid server certificate")
 	}
 	server, err := x509.ParseCertificate(block.Bytes)
 	if err != nil || len(server.IPAddresses) != 1 {
-		return "", errors.New("server.crt deve contenere un solo indirizzo IP")
+		return "", errors.New("server.crt must contain exactly one IP address")
 	}
 	roots := x509.NewCertPool()
 	roots.AddCert(server)
@@ -127,7 +103,7 @@ func request(dir, input, output string, plate int) (string, error) {
 	req.Header.Set("X-Orca-Progress", "1")
 	trace := &httptrace.ClientTrace{Got1xxResponse: progress}
 	req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
-	fmt.Println("-1\tInvio del progetto\tConnessione protetta al server")
+	fmt.Println("-1\tUploading project\tConnecting securely to the server")
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
@@ -138,9 +114,9 @@ func request(dir, input, output string, plate int) (string, error) {
 		return "", fmt.Errorf("HTTP %d - %s", resp.StatusCode, strings.TrimSpace(string(msg)))
 	}
 	if resp.Header.Get("Content-Type") != "model/3mf" || resp.ContentLength <= 0 || resp.ContentLength > 6<<30 {
-		return "", errors.New("risposta inattesa dal server")
+		return "", errors.New("unexpected response from the server")
 	}
-	fmt.Printf("100\tDownload dell'anteprima\tRisultato %.2f MiB\n", float64(resp.ContentLength)/(1<<20))
+	fmt.Printf("100\tDownloading preview\tResult size %.2f MiB\n", float64(resp.ContentLength)/(1<<20))
 	f, err := os.OpenFile(output, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
 	if err != nil {
 		return "", err
@@ -149,7 +125,7 @@ func request(dir, input, output string, plate int) (string, error) {
 	closeErr := f.Close()
 	if err != nil || n != resp.ContentLength || closeErr != nil {
 		os.Remove(output)
-		return "", errors.New("download incompleto, controlla spazio disponibile e connessione")
+		return "", errors.New("download incomplete. Check your connection and free disk space")
 	}
 	z, err := zip.OpenReader(output)
 	if err != nil {
@@ -166,12 +142,12 @@ func request(dir, input, output string, plate int) (string, error) {
 	z.Close()
 	if paths != 1 {
 		os.Remove(output)
-		return "", errors.New("anteprima G-code non valida")
+		return "", errors.New("invalid G-code preview")
 	}
 	var warning string
 	if header := resp.Header.Get("X-Orca-Warning"); header != "" {
 		if json.Unmarshal([]byte(header), &warning) != nil {
-			warning = "Avviso di slicing non leggibile"
+			warning = "Could not read the slicing warning."
 		}
 	}
 	return warning, nil
@@ -181,7 +157,7 @@ func chooseFile() (string, error) {
 	const script = `[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName System.Windows.Forms
 $d=New-Object Windows.Forms.OpenFileDialog
-$d.Filter="Progetto Snapmaker Orca (*.3mf)|*.3mf"
+$d.Filter="Snapmaker Orca project (*.3mf)|*.3mf"
 if ($d.ShowDialog() -eq 'OK') { [Console]::Write($d.FileName) }`
 	path, err := exec.Command("powershell.exe", "-NoProfile", "-STA", "-Command", script).Output()
 	return string(path), err
@@ -202,17 +178,17 @@ func run(plate int, output string, console *bufio.Reader) error {
 		}
 	}
 	if input == "" || flag.NArg() > 1 {
-		return errors.New("uso: orca-u1 [-plate 1] [-out anteprima.gcode.3mf] progetto.3mf")
+		return errors.New("usage: orca-u1 [-plate 1] [-out preview.gcode.3mf] project.3mf")
 	}
 	if standalone {
 		if plate == 0 {
-			fmt.Print("Numero piatto (Invio per 1): ")
+			fmt.Print("Plate number (press Enter for 1): ")
 			line, _ := console.ReadString('\n')
 			plate = 1
 			if s := strings.TrimSpace(line); s != "" {
 				plate, err = strconv.Atoi(s)
 				if err != nil {
-					return errors.New("inserisci un numero di piatto")
+					return errors.New("enter a plate number")
 				}
 			}
 		}
@@ -237,7 +213,7 @@ func run(plate int, output string, console *bufio.Reader) error {
 	if warning != "" {
 		fmt.Fprintln(os.Stderr, warning)
 		if standalone {
-			fmt.Print("Invio per continuare...")
+			fmt.Print("Press Enter to continue...")
 			console.ReadString('\n')
 		}
 	}
@@ -251,18 +227,18 @@ func run(plate int, output string, console *bufio.Reader) error {
 			return exec.Command(exe, output).Start()
 		}
 	}
-	return errors.New("anteprima salvata. Apri il file .gcode.3mf con Snapmaker Orca")
+	return errors.New("preview saved. Open the .gcode.3mf file in Snapmaker Orca")
 }
 
 func main() {
-	plate := flag.Int("plate", 0, "numero del piatto, a partire da 1")
-	out := flag.String("out", "", "percorso di un nuovo file di anteprima")
+	plate := flag.Int("plate", 0, "plate number, starting at 1")
+	out := flag.String("out", "", "path to a new preview file")
 	flag.Parse()
 	console := bufio.NewReader(os.Stdin)
 	if err := run(*plate, *out, console); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		if *out == "" && runtime.GOOS == "windows" {
-			fmt.Print("Premi Invio per chiudere.")
+			fmt.Print("Press Enter to close.")
 			console.ReadString('\n')
 		}
 		os.Exit(1)

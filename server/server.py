@@ -22,24 +22,24 @@ def check_project(path):
     with zipfile.ZipFile(path) as archive:
         entries = archive.infolist()
         if len(entries) > 20000 or sum(item.file_size for item in entries) > 4096 * MIB:
-            raise ValueError("Progetto troppo grande una volta decompresso.")
+            raise ValueError("The uncompressed project is too large or contains too many files.")
         names = set()
         for item in entries:
             name = item.filename
             if (name.startswith("/") or "\\" in name or ":" in name or ".." in name.split("/")
                     or name in names or item.flag_bits & 1 or name.lower().endswith(".gcode")):
-                raise ValueError("Invia il progetto 3MF originale, senza G-code o file protetti.")
+                raise ValueError("Send the original 3MF project without G-code or protected files.")
             names.add(name)
         if "3D/3dmodel.model" not in names or "Metadata/project_settings.config" not in names:
-            raise ValueError("Salva il progetto completo da Snapmaker Orca in formato 3MF.")
+            raise ValueError("Save the complete project as a 3MF file in Snapmaker Orca.")
         entry = archive.getinfo("Metadata/project_settings.config")
         if entry.file_size > 8 * MIB:
-            raise ValueError("Configurazione troppo grande.")
+            raise ValueError("The project settings exceed 8 MiB.")
         config = json.loads(archive.read(entry))
         if not isinstance(config, dict) or config.get("printer_model") != "Snapmaker U1":
-            raise ValueError("Seleziona la stampante Snapmaker U1 e salva il progetto.")
+            raise ValueError("Select the Snapmaker U1 printer and save the project.")
         if config.get("post_process"):
-            raise ValueError("Disattiva gli script di post-processing per lo slicing remoto.")
+            raise ValueError("Disable post-processing scripts before slicing on the server.")
 
 
 def run_slicer(directory, command, report):
@@ -82,24 +82,24 @@ def slice_plate(directory, plate, report=None):
     try:
         check_project(project)
     except (zipfile.BadZipFile, json.JSONDecodeError, UnicodeError, NotImplementedError, RecursionError):
-        raise ValueError("Progetto 3MF non valido.") from None
+        raise ValueError("Invalid 3MF project.") from None
     command = [SLICER, "--slice", str(plate), "--min-save", "--export-3mf", result.name,
                "--outputdir", str(directory), str(project)]
     code = run_slicer(directory, command, report)
     if code == -9:
-        raise ValueError("Orca è stato terminato dal sistema. Controlla il limite di RAM del container.")
+        raise ValueError("The system stopped Orca. Check the memory limit of the slicing container.")
     summary = directory / "result.json"
     if not summary.is_file():
-        raise ValueError(f"Orca non ha prodotto un risultato (codice {code}).")
+        raise ValueError(f"Orca returned no result (exit code {code}).")
     info = json.loads(summary.read_bytes())
     if code or info["return_code"]:
-        raise ValueError("Orca: " + str(info.get("error_string", "slicing fallito"))[:400])
+        raise ValueError("Orca: " + str(info.get("error_string", "slicing failed"))[:400])
     if [p["id"] for p in info["sliced_plates"]] != [plate]:
-        raise ValueError("Orca non ha elaborato il piatto richiesto.")
+        raise ValueError("Orca did not slice the requested plate.")
     with zipfile.ZipFile(result) as archive:
         paths = [i for i in archive.infolist() if i.filename.endswith(".gcode")]
         if len(paths) != 1 or not paths[0].file_size or "Metadata/slice_info.config" not in archive.namelist():
-            raise ValueError("Anteprima incompleta. Nessun G-code valido.")
+            raise ValueError("The preview is incomplete or missing valid G-code.")
     return result, info["sliced_plates"][0].get("warning_message", "")
 
 
@@ -148,19 +148,19 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/health":
             self.reply(200, "Snapmaker Orca 2.4.2 / U1")
         else:
-            self.reply(404, "Percorso sconosciuto.")
+            self.reply(404, "Unknown endpoint.")
 
     def do_POST(self):
         match = re.fullmatch(r"/slice/([1-9][0-9]?)", self.path)
         if not match:
-            return self.reply(400, "Numero piatto non valido.")
+            return self.reply(400, "Invalid plate number.")
         length = self.headers.get("Content-Length", "")
         if self.headers.get("Transfer-Encoding") or not re.fullmatch("[0-9]{1,10}", length):
-            return self.reply(411, "Content-Length richiesto.")
+            return self.reply(411, "A Content-Length header is required.")
         if not 0 < int(length) <= 512 * MIB:
-            return self.reply(413, "Dimensione progetto non valida. Massimo 512 MiB.")
+            return self.reply(413, "The project is empty or exceeds 512 MiB.")
         if not SLOT.acquire(blocking=False):
-            return self.reply(409, "Slicing in corso sul server. Riprova al termine.")
+            return self.reply(409, "The server is already slicing a project. Try again when it finishes.")
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 directory = Path(tmp)
@@ -169,10 +169,10 @@ class Handler(BaseHTTPRequestHandler):
                 with (directory / "project.3mf").open("xb") as out:
                     while remaining:
                         if time.monotonic() > deadline:
-                            return self.reply(408, "Tempo di caricamento esaurito.")
+                            return self.reply(408, "The upload timed out.")
                         block = self.rfile.read1(min(remaining, MIB))
                         if not block:
-                            return self.reply(400, "Caricamento interrotto.")
+                            return self.reply(400, "The upload was interrupted.")
                         out.write(block)
                         remaining -= len(block)
                 try:
@@ -185,9 +185,9 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as error:
                     return self.reply(422, str(error))
                 except subprocess.TimeoutExpired:
-                    return self.reply(504, "Superato il limite di 30 minuti per lo slicing.")
+                    return self.reply(504, "Slicing exceeded the 30-minute time limit.")
                 except (OSError, zipfile.BadZipFile, KeyError, TypeError):
-                    return self.reply(500, "Errore durante la generazione dell'anteprima.")
+                    return self.reply(500, "The server could not generate a preview.")
                 with result.open("rb") as data:
                     self.send_response(200)
                     self.send_header("Content-Type", "model/3mf")

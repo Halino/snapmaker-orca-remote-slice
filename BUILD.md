@@ -12,9 +12,9 @@ This independent modification of Snapmaker Orca was prepared on 15 December 2026
 | Helper | [client.go](windows/client.go) · [Go 1.26.6](https://go.dev/dl/#go1.26.6) |
 | Linux service | [Python handler](server/server.py) · [Dockerfile](server/Dockerfile) · [Compose](server/docker-compose.yml) · [TLS setup](server/generate-cert.sh) |
 
-The Windows DLL in [this beta](https://github.com/Halino/snapmaker-orca-remote-slice/releases/tag/v2.4.2-remote-beta.1) was built by [run 49583685051](https://github.com/Halino/snapmaker-orca-remote-slice/actions/runs/49583685051) using [the Windows patch at the build commit](https://github.com/Halino/snapmaker-orca-remote-slice/blob/4b62f10a74e0d4878739fbf918e1a43349196159/menu.patch). The release keeps that patch unchanged and lets future builds supply their own public encryption recipient. DLL SHA-256 is `68c4289b71a2cafe2965f54598c68ea30fabd7eb80c2df0c796913181a1ffbec`.
+The Windows DLL in [this beta](https://github.com/Halino/snapmaker-orca-remote-slice/releases/tag/v2.4.2-remote-beta.2) was built by [run 49600403866](https://github.com/Halino/snapmaker-orca-remote-slice/actions/runs/49600403866) using [the Windows patch at the build commit](https://github.com/Halino/snapmaker-orca-remote-slice/blob/6a9437ca9b71e293510fa8f503f9f7f09f8caf8a/menu.patch). The patch is identical in the release. Compare the DLL and package hashes against [SHA256SUMS.txt](https://github.com/Halino/snapmaker-orca-remote-slice/releases/download/v2.4.2-remote-beta.2/SHA256SUMS.txt).
 
-Use the [source of the matching release](https://github.com/Halino/snapmaker-orca-remote-slice/archive/refs/tags/v2.4.2-remote-beta.1.zip) with the pinned Snapmaker sources above. For a complete checkout with LFS files and profiles, use Git LFS and the following commands from the repository root.
+Use the [source of the matching release](https://github.com/Halino/snapmaker-orca-remote-slice/archive/refs/tags/v2.4.2-remote-beta.2.zip) with the pinned Snapmaker sources above. For a complete checkout with LFS files and profiles, use Git LFS and the following commands from the repository root.
 
 ```sh
 git lfs install
