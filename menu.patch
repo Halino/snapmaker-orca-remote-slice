@@ -1,0 +1,112 @@
+diff --git a/src/slic3r/GUI/MainFrame.cpp b/src/slic3r/GUI/MainFrame.cpp
+--- a/src/slic3r/GUI/MainFrame.cpp
++++ b/src/slic3r/GUI/MainFrame.cpp
+@@ -74,6 +74,8 @@
+ #include "DailyTips.hpp"
+ 
+ #ifdef _WIN32
++#include <wx/busyinfo.h>
++#include <wx/stdpaths.h>
+ #include <dbt.h>
+ #include <shlobj.h>
+ #include <shellapi.h>
+@@ -1795,20 +1797,18 @@ wxBoxSizer* MainFrame::create_side_tools()
+     //     });
+     // });
+ 
+-    m_slice_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event)
+-        {
+-            if (GUI::FlowType::any_nozzle_high_flow()) {
+-                bool all_high_flow = GUI::FlowType::distinct_nozzle_flow_type_count() < 2;
+-                GUI::FilamentGroupDialog dlg(this, all_high_flow);
+-                if (dlg.ShowModal() != wxID_OK)
+-                    return;
+-            } else {
+-                GUI::FlowType::sync_filament_volume_types_for_slice();
+-            }
+-            //this->m_plater->select_view_3D("Preview");
++    const auto prepare_flow = [this]() {
++        if (GUI::FlowType::any_nozzle_high_flow()) {
++            GUI::FilamentGroupDialog dlg(this, GUI::FlowType::distinct_nozzle_flow_type_count() < 2);
++            return dlg.ShowModal() == wxID_OK;
++        }
++        GUI::FlowType::sync_filament_volume_types_for_slice();
++        return true;
++    };
++    m_slice_btn->Bind(wxEVT_BUTTON, [this, prepare_flow](wxCommandEvent&) {
++        if (prepare_flow())
+             start_slice();
+-
+-        });
++    });
+ 
+     m_print_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event)
+         {
+@@ -1846,7 +1846,7 @@ wxBoxSizer* MainFrame::create_side_tools()
+                  wxPostEvent(m_plater, SimpleEvent(EVT_GLTOOLBAR_PRINT_MULTI_MACHINE));*/
+         });
+ 
+-    m_slice_option_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event)
++    m_slice_option_btn->Bind(wxEVT_BUTTON, [this, prepare_flow](wxCommandEvent& event)
+         {
+             SidePopup* p = new SidePopup(this);
+             SideButton* slice_all_btn = new SideButton(p, _L("Slice all"), "");
+@@ -1873,6 +1873,58 @@ wxBoxSizer* MainFrame::create_side_tools()
+                 });
+             p->append_button(slice_all_btn);
+             p->append_button(slice_plate_btn);
++#ifdef _WIN32
++            auto *remote = new SideButton(p, "Slice on server");
++            remote->SetCornerRadius(0);
++            remote->Bind(wxEVT_BUTTON, [this, p, prepare_flow](wxCommandEvent&) {
++                p->Dismiss();
++                if (!m_plater || m_plater->only_gcode_mode() || m_plater->using_exported_file() ||
++                    m_plater->is_background_process_slicing() || !prepare_flow())
++                    return;
++
++                m_plater->exit_gizmo();
++                m_plater->update(true, true);
++                const int index = m_plater->get_partplate_list().get_curr_plate_index();
++                if (!m_plater->guard_before_slice_plate() || !m_plater->is_plate_sliceable(index) ||
++                    m_plater->has_incompatible_mixed_filament_in_use())
++                    return;
++
++                const auto &paths = wxStandardPaths::Get();
++                const wxString client = wxFileName(paths.GetExecutablePath()).GetPath() + "\\OrcaRemote\\orca-u1.exe";
++                if (!wxFileExists(client)) {
++                    wxMessageBox("Missing " + client, "server", wxOK | wxICON_ERROR, this);
++                    return;
++                }
++                const wxString stem = wxString::Format("U1-p%d-", index + 1) + wxDateTime::Now().Format("%Y%m%d-%H%M%S");
++                const wxString preview = wxFileName(paths.GetDocumentsDir(), stem + ".gcode.3mf").GetFullPath();
++                const auto snapshot = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("orca-%%%%-%%%%-%%%%.3mf");
++                const auto strategy = SaveStrategy::Silence | SaveStrategy::SplitModel | SaveStrategy::SkipAuxiliary;
++                if (m_plater->export_3mf(snapshot, strategy) != 0) {
++                    if (wxFileExists(from_path(snapshot)))
++                        wxRemoveFile(from_path(snapshot));
++                    wxMessageBox("Cannot export the project.", "server", wxOK | wxICON_ERROR, this);
++                    return;
++                }
++                wxArrayString output, errors;
++                long status;
++                {
++                    wxBusyInfo busy(wxString::Format("Slicing plate %d on the server...", index + 1), this);
++                    const wxString cmd = wxString::Format("\"%s\" -plate %d -out \"%s\" \"%s\"",
++                                                          client, index + 1, preview, from_path(snapshot));
++                    status = wxExecute(cmd, output, errors, wxEXEC_SYNC | wxEXEC_HIDE_CONSOLE);
++                }
++                wxRemoveFile(from_path(snapshot));
++                if (status != 0 || !wxFileExists(preview)) {
++                    wxMessageBox(errors.IsEmpty() ? wxString("Remote slicing failed.") : errors[0],
++                                 "server", wxOK | wxICON_ERROR, this);
++                    return;
++                }
++                if (!errors.IsEmpty())
++                    wxMessageBox(errors[0], "server", wxOK | wxICON_WARNING, this);
++                start_new_slicer(&preview);
++            });
++            p->append_button(remote);
++#endif
+             p->Popup(m_slice_btn);
+         }
+     );
