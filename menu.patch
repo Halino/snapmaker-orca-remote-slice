@@ -1,18 +1,113 @@
 diff --git a/src/slic3r/GUI/MainFrame.cpp b/src/slic3r/GUI/MainFrame.cpp
-index f773b27..750a2a2 100644
+index f773b27..17bad7c 100644
 --- a/src/slic3r/GUI/MainFrame.cpp
 +++ b/src/slic3r/GUI/MainFrame.cpp
-@@ -74,6 +74,9 @@
+@@ -74,6 +74,15 @@
  #include "DailyTips.hpp"
  
  #ifdef _WIN32
 +#include <wx/busyinfo.h>
++#include <wx/gauge.h>
++#include <wx/process.h>
++#include <wx/stattext.h>
 +#include <wx/stdpaths.h>
++#include <wx/stopwatch.h>
++#include <wx/timer.h>
++#include <wx/txtstrm.h>
 +#include "slic3r/Utils/UndoRedo.hpp"
  #include <dbt.h>
  #include <shlobj.h>
  #include <shellapi.h>
-@@ -1795,20 +1798,18 @@ wxBoxSizer* MainFrame::create_side_tools()
+@@ -1752,6 +1761,88 @@ bool MainFrame::can_reslice() const
+     return (m_plater != nullptr) && !m_plater->model().objects.empty();
+ }
+ 
++#ifdef _WIN32
++static int run_server_slice(wxWindow* parent, const wxString& command, int plate, double size_mib, wxString& diagnostic)
++{
++    wxDialog dialog(parent, wxID_ANY, "Slice on server", wxDefaultPosition, wxDefaultSize, wxCAPTION | wxBORDER_SIMPLE);
++    dialog.SetEscapeId(wxID_NONE);
++    dialog.Bind(wxEVT_CLOSE_WINDOW, [](wxCloseEvent& e) { e.Veto(); });
++    const int gap = dialog.FromDIP(16);
++    auto* layout = new wxBoxSizer(wxVERTICAL);
++    auto* header = new wxBoxSizer(wxHORIZONTAL);
++    auto* stage = new wxStaticText(&dialog, wxID_ANY, "Connessione al server...", wxDefaultPosition,
++                                   wxDefaultSize, wxST_ELLIPSIZE_END | wxST_NO_AUTORESIZE);
++    stage->SetFont(stage->GetFont().Bold());
++    auto* percent = new wxStaticText(&dialog, wxID_ANY, "100%", wxDefaultPosition, wxDefaultSize, wxALIGN_RIGHT | wxST_NO_AUTORESIZE);
++    percent->SetMinSize(percent->GetBestSize());
++    percent->SetLabel("");
++    header->Add(stage, 1, wxALIGN_CENTER_VERTICAL);
++    header->Add(percent, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, gap);
++    layout->Add(header, 0, wxEXPAND | wxALL, gap);
++    auto* gauge = new wxGauge(&dialog, wxID_ANY, 100, wxDefaultPosition, dialog.FromDIP(wxSize(410, 12)), wxGA_SMOOTH);
++    layout->Add(gauge, 0, wxEXPAND | wxLEFT | wxRIGHT, gap);
++    auto* info = new wxStaticText(&dialog, wxID_ANY, "Piatto", wxDefaultPosition, wxDefaultSize, wxST_NO_AUTORESIZE);
++    auto* resources = new wxStaticText(&dialog, wxID_ANY, "In attesa dei dati del server", wxDefaultPosition,
++                                       wxDefaultSize, wxST_ELLIPSIZE_END | wxST_NO_AUTORESIZE);
++    layout->Add(info, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, gap);
++    layout->AddSpacer(gap / 2);
++    layout->Add(resources, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, gap);
++    dialog.SetSizerAndFit(layout);
++    dialog.CentreOnParent();
++
++    wxStopWatch elapsed;
++    wxProcess process;
++    process.Redirect();
++    int status = -1;
++    wxTimer timer(&dialog);
++    bool pulse = true;
++    auto refresh = [&] {
++        const long seconds = elapsed.Time() / 1000;
++        info->SetLabel(wxString::Format("Piatto %d     |     3MF %.2f MiB     |     Tempo %02ld:%02ld",
++                                        plate, size_mib, seconds / 60, seconds % 60));
++        if (pulse)
++            gauge->Pulse();
++    };
++    refresh();
++    dialog.Bind(wxEVT_TIMER, [&](wxTimerEvent&) {
++        // The helper writes one UTF-8 line per update: percent, stage, resources.
++        // Older helpers don't emit these records and still get an elapsed timer.
++        wxTextInputStream input(*process.GetInputStream(), "\t", wxConvUTF8);
++        while (process.IsInputAvailable()) {
++            const wxString line = input.ReadLine();
++            long value = -1;
++            if (!line.Contains("\t") || !line.BeforeFirst('\t').ToLong(&value) || value < -1 || value > 100)
++                continue;
++            const wxString details = line.AfterFirst('\t');
++            stage->SetLabelText(details.BeforeFirst('\t'));
++            resources->SetLabelText(details.AfterFirst('\t'));
++            pulse = value < 0;
++            percent->SetLabel(pulse ? wxString() : wxString::Format("%ld%%", value));
++            if (!pulse)
++                gauge->SetValue(static_cast<int>(value));
++        }
++        refresh();
++    }, timer.GetId());
++    process.Bind(wxEVT_END_PROCESS, [&](wxProcessEvent& event) {
++        timer.Stop();
++        status = event.GetExitCode();
++        if (process.IsErrorAvailable()) {
++            wxTextInputStream errors(*process.GetErrorStream(), "\t", wxConvUTF8);
++            diagnostic = errors.ReadLine();
++        }
++        dialog.EndModal(wxID_OK);
++    });
++    dialog.CallAfter([&] {
++        if (wxExecute(command, wxEXEC_ASYNC | wxEXEC_HIDE_CONSOLE, &process) <= 0)
++            dialog.EndModal(wxID_CANCEL);
++        else
++            timer.Start(250);
++    });
++    dialog.ShowModal();
++    return status;
++}
++#endif
++
+ wxBoxSizer* MainFrame::create_side_tools()
+ {
+     enable_multi_machine = wxGetApp().is_enable_multi_machine();
+@@ -1795,20 +1886,18 @@ wxBoxSizer* MainFrame::create_side_tools()
      //     });
      // });
  
@@ -44,7 +139,7 @@ index f773b27..750a2a2 100644
  
      m_print_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event)
          {
-@@ -1846,7 +1847,7 @@ wxBoxSizer* MainFrame::create_side_tools()
+@@ -1846,7 +1935,7 @@ wxBoxSizer* MainFrame::create_side_tools()
                   wxPostEvent(m_plater, SimpleEvent(EVT_GLTOOLBAR_PRINT_MULTI_MACHINE));*/
          });
  
@@ -53,7 +148,7 @@ index f773b27..750a2a2 100644
          {
              SidePopup* p = new SidePopup(this);
              SideButton* slice_all_btn = new SideButton(p, _L("Slice all"), "");
-@@ -1873,6 +1874,68 @@ wxBoxSizer* MainFrame::create_side_tools()
+@@ -1873,6 +1962,66 @@ wxBoxSizer* MainFrame::create_side_tools()
                  });
              p->append_button(slice_all_btn);
              p->append_button(slice_plate_btn);
@@ -90,23 +185,21 @@ index f773b27..750a2a2 100644
 +                    return;
 +                }
 +                const auto revision = m_plater->undo_redo_stack_main().active_snapshot_time();
-+                wxArrayString output, errors;
-+                long status;
-+                {
-+                    wxBusyInfo busy(wxString::Format("Slicing plate %d on the server...", index + 1), this);
-+                    const wxString cmd = wxString::Format("\"%s\" -plate %d -out \"%s\" \"%s\"",
-+                                                          client, index + 1, preview, from_path(snapshot));
-+                    status = wxExecute(cmd, output, errors, wxEXEC_SYNC | wxEXEC_HIDE_CONSOLE);
-+                }
++                const wxString cmd = wxString::Format("\"%s\" -plate %d -out \"%s\" \"%s\"",
++                                                      client, index + 1, preview, from_path(snapshot));
++                wxString diagnostic;
++                const auto bytes = wxFileName(from_path(snapshot)).GetSize().GetValue();
++                const int status = run_server_slice(this, cmd, index + 1, bytes / 1048576.0, diagnostic);
 +                wxRemoveFile(from_path(snapshot));
 +                if (status != 0 || !wxFileExists(preview)) {
-+                    wxMessageBox(errors.IsEmpty() ? wxString("Remote slicing failed.") : errors[0],
++                    wxMessageBox(diagnostic.empty() ? wxString("Remote slicing failed.") : diagnostic,
 +                                 "server", wxOK | wxICON_ERROR, this);
 +                    return;
 +                }
-+                if (!errors.IsEmpty())
-+                    wxMessageBox(errors[0], "server", wxOK | wxICON_WARNING, this);
++                if (!diagnostic.empty())
++                    wxMessageBox(diagnostic, "server", wxOK | wxICON_WARNING, this);
 +                try {
++                    wxBusyInfo busy(wxString::Format("Caricamento anteprima del piatto %d...", index + 1), this);
 +                    if (m_plater->undo_redo_stack_main().active_snapshot_time() == revision &&
 +                        m_plater->load_server_preview(preview, index))
 +                        return;
