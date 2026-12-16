@@ -1,6 +1,6 @@
 # Remote slicing for Snapmaker Orca 2.4.2
 
-[Download Windows x64](https://github.com/Halino/snapmaker-orca-remote-slice/releases/download/v2.4.2-remote-beta.2/OrcaRemote-2.4.2-Windows-x64.zip) · [All downloads and checksums](https://github.com/Halino/snapmaker-orca-remote-slice/releases/tag/v2.4.2-remote-beta.2) · [Build from source](BUILD.md)
+[Docker image](https://github.com/Halino/snapmaker-orca-remote-slice/pkgs/container/snapmaker-orca-remote-slice) · [Compose](server/docker-compose.yml) · [Download Windows x64](https://github.com/Halino/snapmaker-orca-remote-slice/releases/download/v2.4.2-remote-beta.2/OrcaRemote-2.4.2-Windows-x64.zip) · [All downloads and checksums](https://github.com/Halino/snapmaker-orca-remote-slice/releases/tag/v2.4.2-remote-beta.2) · [Build from source](BUILD.md)
 
 Choose **Slice on server** from the [arrow next to Slice plate](docs/menu.png). Orca sends a copy of the project to your Linux server, which slices the selected plate. The toolpaths open in **Preview** in the same window. Switch back to **Prepare** to keep editing. The main slicing button still runs locally.
 
@@ -28,18 +28,23 @@ The full project, including all plates, goes to the server. Only the selected pl
 
 Keep the certificates and the backup of the original DLL. Close Orca, back up both modified Windows files and replace them together from the [Windows ZIP](https://github.com/Halino/snapmaker-orca-remote-slice/releases/download/v2.4.2-remote-beta.2/OrcaRemote-2.4.2-Windows-x64.zip). Copy only `Snapmaker_Orca.dll` and `OrcaRemote\orca-u1.exe` from its `Snapmaker_Orca` folder. Leave `snapmaker-orca.exe` in place.
 
-To update the worker's error messages, copy [server.py](server/server.py) into your existing server directory. Keep your Compose file, `.env` and `tls/`. When the worker is idle, run `docker compose up -d --build --no-deps --wait slicer` in that directory. With Komodo, deploy just the slicing stack with **Run build** enabled. Continue with the [preview check](#3-check-the-preview).
+To switch an existing worker to the published image, back up your Compose file and keep your certificates. Set `ORCA_BIND_IP` in `.env` and preserve any custom CPU, memory, port or TLS mount settings. Compare the [Compose file](server/docker-compose.yml) with yours before replacing it. The default expects `./tls` next to the file. While the worker is idle, run `docker compose config -q`, `docker compose pull` and `docker compose up -d --wait`. A working Beta 2 server is already compatible.
 
 ## 1. Set up the Linux server
 
-Install Git, Docker with Compose v2, curl and OpenSSL. Run the following in Bash as a user with Docker access and sudo for the group change. Enter the server's stable LAN IPv4 address when prompted. The server IP becomes part of the certificate and the client reads it from there.
+The public Linux amd64 image is `ghcr.io/halino/snapmaker-orca-remote-slice:2.4.2-1`. No registry account or local build is required. [Image source and verification](BUILD.md#linux-server-image).
+
+Install Docker with Compose v2, curl and OpenSSL. Run the following in Bash as a user with Docker access and sudo for the group change. Enter the server's stable LAN IPv4 address when prompted. The server IP becomes part of the certificate and the client reads it from there.
 
 ```bash
 (
 set -eu
 umask 022
-git clone --branch v2.4.2-remote-beta.2 --depth 1 https://github.com/Halino/snapmaker-orca-remote-slice.git
-cd snapmaker-orca-remote-slice/server
+mkdir orca-u1-server
+cd orca-u1-server
+base=https://raw.githubusercontent.com/Halino/snapmaker-orca-remote-slice/1cba064bf43eabdef5e3b1e4d94a8e5b82cb8308/server
+curl -fsSLo docker-compose.yml "$base/docker-compose.yml"
+curl -fsSLo generate-cert.sh "$base/generate-cert.sh"
 umask 077
 read -r -p "Server LAN IPv4 address: " ORCA_BIND_IP
 mkdir -m 700 tls "$HOME/Orca-U1"
@@ -53,17 +58,20 @@ sudo chgrp 10001 tls tls/server.key tls/server.crt tls/client.crt
 chmod 750 tls
 chmod 640 tls/server.key tls/server.crt tls/client.crt
 docker compose config -q
-docker compose up -d --build --wait
+docker compose pull
+docker compose up -d --wait
 docker compose ps
 curl -fsS --noproxy '*' --cacert tls/server.crt --cert "$HOME/Orca-U1/client.crt" --key "$HOME/Orca-U1/client.key" "https://$ORCA_BIND_IP:19443/health"
 )
 ```
 
-The last command should return `Snapmaker Orca 2.4.2 / U1`. This first-time procedure expects new directories. It generates an independent key pair for each side. The container runs as UID/GID 10001. The server private key stays in `server/tls`. The client folder contains only `server.crt`, `client.crt` and `client.key`. Move it to the Windows user profile using a secure transfer, then remove the transfer copy or store it securely. For later Compose commands, enter `snapmaker-orca-remote-slice/server`.
+The last command should return `Snapmaker Orca 2.4.2 / U1`. This first-time procedure expects new directories. It generates an independent key pair for each side. The container runs as UID/GID 10001. The server private key stays in `orca-u1-server/tls`. The client folder contains only `server.crt`, `client.crt` and `client.key`. Move it to the Windows user profile using a secure transfer, then remove the transfer copy or store it securely. For later Compose commands, enter `orca-u1-server`.
 
-The default limits are 4 CPUs and 12 GiB of RAM, including temporary files. Adjust `ORCA_CPUS` and `ORCA_MEMORY` in `server/.env` for larger jobs, leaving headroom for the OS and other services. For example, on a sufficiently large host use `ORCA_CPUS=8` and `ORCA_MEMORY=32g`. Apply changes with `docker compose up -d --wait` while idle. Restrict TCP 19443 to the clients that need it. Keep the service off the public Internet.
+The default limits are 4 CPUs and 12 GiB of RAM, including temporary files. Adjust `ORCA_CPUS` and `ORCA_MEMORY` in `orca-u1-server/.env` for larger jobs, leaving headroom for the OS and other services. For example, on a sufficiently large host use `ORCA_CPUS=8` and `ORCA_MEMORY=32g`. Apply changes with `docker compose up -d --wait` while idle. Restrict TCP 19443 to the clients that need it. Keep the service off the public Internet.
 
-For Komodo, put the entire `server` directory on the target host, including the local `.env` and `tls/` created there. Use a stack with **Files on host**, `docker-compose.yml` and **Run build**. No Komodo account or agent is needed for plain Docker Compose.
+The read-only service writes each job to a private directory on a 6 GiB temporary filesystem. It removes the input, G-code, result and progress file after transfer, on errors and when it detects a disconnected client. The only host mount is the read-only TLS directory. Docker rotates service logs using three 10 MiB files.
+
+For Komodo, put the `orca-u1-server` directory on the target host, including the local `.env` and `tls/` created there. Use one stack with **Files on host**, `docker-compose.yml` and **Run build** disabled. No Komodo account or agent is needed for plain Docker Compose.
 
 ## 2. Update the installed Windows application
 
@@ -110,4 +118,4 @@ To undo the modification, close Orca, move the modified DLL aside, restore the o
 
 ## Source and license
 
-Modified on 15 December 2026. This project is independent of Snapmaker. The patch and service are provided under [GNU AGPL v3](LICENSE.txt). See [BUILD.md](BUILD.md) for the corresponding source, pinned upstream revisions and build steps. The helper also includes the [Go runtime notice](windows/LICENSE-Go.txt).
+Modified on 16 December 2026. This project is independent of Snapmaker. The patch and service are provided under [GNU AGPL v3](LICENSE.txt). See [BUILD.md](BUILD.md) for the corresponding source, pinned upstream revisions and build steps. The helper also includes the [Go runtime notice](windows/LICENSE-Go.txt).

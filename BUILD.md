@@ -29,6 +29,22 @@ git -C src diff --check
 
 For Linux and macOS, continue with the [additional source patch and platform build commands](PLATFORMS.md#linux-and-macos-sources).
 
+## Linux server image
+
+The [2.4.2-1 image](https://github.com/Halino/snapmaker-orca-remote-slice/pkgs/container/snapmaker-orca-remote-slice) was built by [run 49752310746](https://github.com/Halino/snapmaker-orca-remote-slice/actions/runs/49752310746) from [this revision](https://github.com/Halino/snapmaker-orca-remote-slice/tree/1cba064bf43eabdef5e3b1e4d94a8e5b82cb8308/server). Its [Dockerfile](server/Dockerfile) verifies the SHA-256 of the upstream [Snapmaker Orca 2.4.2 Linux Flatpak](https://github.com/Snapmaker/OrcaSlicer/releases/tag/v2.4.2) before unpacking it. The upstream source and profiles are linked above. The server uses the original Linux CLI. The desktop patches only affect the client.
+
+To pull this exact image and inspect its revision, run
+
+```sh
+image=ghcr.io/halino/snapmaker-orca-remote-slice@sha256:37a07f2a9c77f18035c426657518c4ff3d145d451026732426de0e9e814d957b
+docker pull "$image"
+docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'
+```
+
+Set `ORCA_IMAGE` in the Compose `.env` file to this full digest reference to pin it. To build locally from the repository root, run `docker build --platform linux/amd64 -t orca-u1:local server` and set `ORCA_IMAGE=orca-u1:local`. Use the same Compose file and TLS setup in both cases.
+
+The [manual workflow](.github/workflows/image.yml) builds on a Linux runner and checks the service over mutual TLS before pushing. Use a fresh image tag for each new build. Update the Compose default and installation links to match the tested image. Keep keys, projects and machine-specific settings outside the repository.
+
 ## Windows DLL
 
 Use Visual Studio 2022 with the C++ desktop workload, Windows SDK 10.0.26100.0, Perl, Python 3 and CMake 3.28.6. In an x64 Developer Command Prompt use the same commands as the workflow.
