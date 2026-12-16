@@ -1,5 +1,5 @@
 diff --git a/src/slic3r/GUI/MainFrame.cpp b/src/slic3r/GUI/MainFrame.cpp
-index ee08e21..a513f1e 100644
+index c0635b4..ea05982 100644
 --- a/src/slic3r/GUI/MainFrame.cpp
 +++ b/src/slic3r/GUI/MainFrame.cpp
 @@ -73,7 +73,6 @@
@@ -7,10 +7,10 @@ index ee08e21..a513f1e 100644
  #include "DailyTips.hpp"
  
 -#ifdef _WIN32
- #include <wx/busyinfo.h>
  #include <wx/gauge.h>
  #include <wx/process.h>
-@@ -83,6 +82,7 @@
+ #include <wx/stattext.h>
+@@ -82,6 +81,7 @@
  #include <wx/timer.h>
  #include <wx/txtstrm.h>
  #include "slic3r/Utils/UndoRedo.hpp"
@@ -18,15 +18,15 @@ index ee08e21..a513f1e 100644
  #include <dbt.h>
  #include <shlobj.h>
  #include <shellapi.h>
-@@ -1761,7 +1761,6 @@ bool MainFrame::can_reslice() const
+@@ -1760,7 +1760,6 @@ bool MainFrame::can_reslice() const
      return (m_plater != nullptr) && !m_plater->model().objects.empty();
  }
  
 -#ifdef _WIN32
- static int run_server_slice(wxWindow* parent, const wxString& command, int plate, double size_mib, wxString& diagnostic)
+ static int run_server_slice(wxWindow* parent, const wxString& title, const wxString& command, int plate, double size_mib, wxString& diagnostic)
  {
-     wxDialog dialog(parent, wxID_ANY, "Slice on server", wxDefaultPosition, wxDefaultSize, wxCAPTION | wxBORDER_SIMPLE);
-@@ -1833,7 +1832,11 @@ static int run_server_slice(wxWindow* parent, const wxString& command, int plate
+     wxDialog dialog(parent, wxID_ANY, title, wxDefaultPosition, wxDefaultSize, wxCAPTION | wxBORDER_SIMPLE);
+@@ -1832,7 +1831,11 @@ static int run_server_slice(wxWindow* parent, const wxString& title, const wxStr
          dialog.EndModal(wxID_OK);
      });
      dialog.CallAfter([&] {
@@ -39,7 +39,7 @@ index ee08e21..a513f1e 100644
              dialog.EndModal(wxID_CANCEL);
          else
              timer.Start(250);
-@@ -1841,7 +1844,6 @@ static int run_server_slice(wxWindow* parent, const wxString& command, int plate
+@@ -1840,7 +1843,6 @@ static int run_server_slice(wxWindow* parent, const wxString& title, const wxStr
      dialog.ShowModal();
      return status;
  }
@@ -47,16 +47,16 @@ index ee08e21..a513f1e 100644
  
  wxBoxSizer* MainFrame::create_side_tools()
  {
-@@ -1962,7 +1964,6 @@ wxBoxSizer* MainFrame::create_side_tools()
+@@ -1961,7 +1963,6 @@ wxBoxSizer* MainFrame::create_side_tools()
                  });
              p->append_button(slice_all_btn);
              p->append_button(slice_plate_btn);
 -#ifdef _WIN32
-             auto *remote = new SideButton(p, "Slice on server");
-             remote->SetCornerRadius(0);
-             remote->Bind(wxEVT_BUTTON, [this, p, prepare_flow](wxCommandEvent&) {
-@@ -1979,7 +1980,16 @@ wxBoxSizer* MainFrame::create_side_tools()
-                     return;
+             auto slice_remote = [this, p, prepare_flow](bool all) {
+                 p->Dismiss();
+                 if (!m_plater || m_plater->only_gcode_mode() || m_plater->using_exported_file() ||
+@@ -1991,7 +1992,16 @@ wxBoxSizer* MainFrame::create_side_tools()
+                 }
  
                  const auto &paths = wxStandardPaths::Get();
 +#ifdef _WIN32
@@ -72,27 +72,27 @@ index ee08e21..a513f1e 100644
                  if (!wxFileExists(client)) {
                      wxMessageBox("Cannot find " + client, "Slice on server", wxOK | wxICON_ERROR, this);
                      return;
-@@ -2021,7 +2031,6 @@ wxBoxSizer* MainFrame::create_side_tools()
-                              "Slice on server", wxOK | wxICON_WARNING, this);
-             });
+@@ -2059,7 +2069,6 @@ wxBoxSizer* MainFrame::create_side_tools()
+             remote_all->Bind(wxEVT_BUTTON, [slice_remote](wxCommandEvent&) { slice_remote(true); });
              p->append_button(remote);
+             p->append_button(remote_all);
 -#endif
              p->Popup(m_slice_btn);
          }
      );
 diff --git a/src/slic3r/GUI/Plater.cpp b/src/slic3r/GUI/Plater.cpp
-index 45c5a45..7f3e13c 100644
+index d18da03..97d75ca 100644
 --- a/src/slic3r/GUI/Plater.cpp
 +++ b/src/slic3r/GUI/Plater.cpp
-@@ -19245,7 +19245,6 @@ static void update_imported_filament_totals(Print& current_print, const GCodePro
+@@ -19247,7 +19247,6 @@ static void update_imported_filament_totals(Print& current_print, const GCodePro
      current_print.print_statistics().total_weight = total_weight;
  }
  
 -#ifdef _WIN32
- bool Plater::load_server_preview(const wxString& filename, int plate_index)
+ bool Plater::load_server_preview(const wxString& filename, int plate_index, bool show_preview)
  {
-     if (p->is_slicing_in_progress() || is_export_gcode_scheduled() || only_gcode_mode() || using_exported_file() ||
-@@ -19308,7 +19307,6 @@ bool Plater::load_server_preview(const wxString& filename, int plate_index)
+     auto can_attach = [&] {
+@@ -19403,7 +19402,6 @@ bool Plater::load_server_preview(const wxString& filename, int plate_index, bool
      p->main_frame->update_slice_print_status(MainFrame::eEventSliceUpdate);
      return true;
  }
@@ -101,7 +101,7 @@ index 45c5a45..7f3e13c 100644
  void Plater::load_gcode()
  {
 diff --git a/src/slic3r/GUI/Plater.hpp b/src/slic3r/GUI/Plater.hpp
-index efd8941..faea5e7 100644
+index 48d80e1..8bf88cd 100644
 --- a/src/slic3r/GUI/Plater.hpp
 +++ b/src/slic3r/GUI/Plater.hpp
 @@ -353,9 +353,7 @@ public:
@@ -109,7 +109,7 @@ index efd8941..faea5e7 100644
      void load_gcode();
      void load_gcode(const wxString& filename);
 -#ifdef _WIN32
-     bool load_server_preview(const wxString& filename, int plate_index);
+     bool load_server_preview(const wxString& filename, int plate_index, bool show_preview);
 -#endif
      void reload_gcode_from_disk();
      // rebuild the gcode preview with the current pipeline preference
