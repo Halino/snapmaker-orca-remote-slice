@@ -1,0 +1,50 @@
+name: Publish the Linux slicing server
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+concurrency: slicing-image
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      IMAGE: ghcr.io/halino/snapmaker-orca-remote-slice:2.4.2-1
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Build the Linux amd64 image
+        run: |
+          docker build --pull --platform linux/amd64 --tag "$IMAGE" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=${IMAGE##*:}" \
+            --label "org.opencontainers.image.description=Remote slicing service for Snapmaker Orca 2.4.2 and U1" server
+      - name: Test the read-only container with temporary TLS credentials
+        run: |
+          set -eu
+          script="$PWD/server/generate-cert.sh"
+          cd "$(mktemp -d)"
+          mkdir tls
+          (cd tls && sh "$script" server 127.0.0.1)
+          sh "$script" client
+          cp client.crt tls/
+          sudo chgrp 10001 tls tls/*
+          chmod 750 tls
+          chmod 640 tls/*
+          docker run --detach --name slicer --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --tmpfs /tmp:noexec,nosuid,nodev,size=6g,mode=1777 \
+            --volume "$PWD/tls:/run/orca:ro" --publish 127.0.0.1:19443:9443 "$IMAGE"
+          trap 'docker stop slicer' EXIT
+          curl --retry 8 --retry-connrefused --retry-delay 1 -fsS --noproxy '*' \
+            --cacert tls/server.crt --cert client.crt --key client.key \
+            https://127.0.0.1:19443/health | grep -Fx 'Snapmaker Orca 2.4.2 / U1'
+      - name: Push the tested image to GitHub Container Registry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE"
