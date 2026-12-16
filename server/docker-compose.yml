@@ -1,14 +1,18 @@
 services:
   slicer:
-    build: .
-    image: orca-u1:2.4.2
-    pull_policy: never
+    image: ${ORCA_IMAGE:-ghcr.io/halino/snapmaker-orca-remote-slice:2.4.2-1}
+    platform: linux/amd64
     restart: unless-stopped
     init: true
     ports:
       - "${ORCA_BIND_IP:?Set ORCA_BIND_IP to the server IPv4 address}:19443:9443"
     volumes:
-      - ./tls:/run/orca:ro
+      - type: bind
+        source: ./tls
+        target: /run/orca
+        read_only: true
+        bind:
+          create_host_path: false
     read_only: true
     tmpfs:
       - /tmp:size=6g,mode=1777,noexec,nosuid,nodev
@@ -17,6 +21,11 @@ services:
     cpus: ${ORCA_CPUS:-4}
     mem_limit: ${ORCA_MEMORY:-12g}
     pids_limit: 192
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
       test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1',9443),3).close()"]
       interval: 30s

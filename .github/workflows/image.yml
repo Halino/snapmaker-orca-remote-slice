@@ -35,11 +35,11 @@ jobs:
           sudo chgrp 10001 tls tls/*
           chmod 750 tls
           chmod 640 tls/*
-          docker run --detach --name slicer --read-only --cap-drop ALL \
-            --security-opt no-new-privileges --tmpfs /tmp:noexec,nosuid,nodev,size=6g,mode=1777 \
-            --volume "$PWD/tls:/run/orca:ro" --publish 127.0.0.1:19443:9443 "$IMAGE"
-          trap 'docker stop slicer' EXIT
-          curl --retry 8 --retry-connrefused --retry-delay 1 -fsS --noproxy '*' \
+          cp "$(dirname "$script")/docker-compose.yml" .
+          export ORCA_BIND_IP=127.0.0.1 ORCA_IMAGE="$IMAGE"
+          trap 'docker compose logs --tail 20 slicer; docker compose down' EXIT
+          docker compose up --pull never -d --wait --wait-timeout 75
+          curl -fsS --noproxy '*' \
             --cacert tls/server.crt --cert client.crt --key client.key \
             https://127.0.0.1:19443/health | grep -Fx 'Snapmaker Orca 2.4.2 / U1'
       - name: Push the tested image to GitHub Container Registry
