@@ -4,7 +4,7 @@ These are the six packages in the [official Snapmaker release](https://github.co
 
 | Original package | Changes to Orca | Transfer program and checks |
 | --- | --- | --- |
-| Windows x64 installer | [Replace two files](README.md#2-update-the-installed-windows-application) | Windows x64 |
+| Windows x64 installer | [First installation](README.md#2-update-the-installed-windows-application) or [upgrade from Beta 2](README.md#upgrading-an-existing-installation) | Windows x64 |
 | Windows x64 portable | Same files, next to the portable launcher | Stock launcher and DLL match the installer byte for byte. Keep certificates in the Windows user profile. |
 | Ubuntu 24.04 AppImage x86-64 | Experimental source patch, rebuild the AppImage | Linux amd64, plate 2 transfer tested on x86-64 |
 | Flatpak x86-64 | Experimental source patch, rebuild the Flatpak | Linux amd64, Flatpak environment untested |
@@ -36,7 +36,7 @@ The upstream Flatpak manifest uses the local checkout. Use a clean build directo
 
 ## Transfer program
 
-Each [Linux or macOS archive](https://github.com/Halino/snapmaker-orca-remote-slice/releases/tag/v2.4.2-remote-beta.2) contains the matching `orca-u1` executable at the top level of the extracted `OrcaRemote` directory. You can skip the Go commands below when using this executable. The archives contain the patches needed to build the graphical application separately.
+Each [Linux or macOS archive](https://github.com/Halino/snapmaker-orca-remote-slice/releases/tag/v2.4.2-remote-beta.3) contains the matching `orca-u1` executable at the top level of the extracted `OrcaRemote` directory. You can skip the Go commands below when using this executable. The archives contain the patches needed to build the graphical application separately.
 
 To build the helper yourself, run the matching commands in the repository root with Go installed. The source in `windows/client.go` is shared across platforms. On Linux use the native Go architecture of the target machine.
 

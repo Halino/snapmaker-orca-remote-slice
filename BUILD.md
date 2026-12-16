@@ -1,6 +1,6 @@
 # Corresponding source and builds
 
-This independent modification of Snapmaker Orca was prepared on 15 December 2026. The DLL changes the Windows slice menu, opens a progress dialog, and loads the returned toolpaths into the selected plate in the current project. The upstream launcher, resources and printing plugins remain installed separately.
+This independent modification of Snapmaker Orca was updated on 16 December 2026. The DLL changes the Windows slice menu, opens a progress dialog, and loads the returned toolpaths into their respective plates in the current project. The upstream launcher, resources and printing plugins remain installed separately.
 
 ## Sources for the Windows package
 
@@ -12,11 +12,9 @@ This independent modification of Snapmaker Orca was prepared on 15 December 2026
 | Helper | [client.go](windows/client.go) · [Go 1.26.6](https://go.dev/dl/#go1.26.6) |
 | Linux service | [Python handler](server/server.py) · [Dockerfile](server/Dockerfile) · [Compose](server/docker-compose.yml) · [TLS setup](server/generate-cert.sh) |
 
-The Windows DLL in [this beta](https://github.com/Halino/snapmaker-orca-remote-slice/releases/tag/v2.4.2-remote-beta.2) was built by [run 49600403866](https://github.com/Halino/snapmaker-orca-remote-slice/actions/runs/49600403866) using [the Windows patch at the build commit](https://github.com/Halino/snapmaker-orca-remote-slice/blob/6a9437ca9b71e293510fa8f503f9f7f09f8caf8a/menu.patch). The patch is identical in the Beta 2 release. Compare the DLL and package hashes against [SHA256SUMS.txt](https://github.com/Halino/snapmaker-orca-remote-slice/releases/download/v2.4.2-remote-beta.2/SHA256SUMS.txt).
+The Windows DLL in [Beta 3](https://github.com/Halino/snapmaker-orca-remote-slice/releases/tag/v2.4.2-remote-beta.3) was compiled by [run 49749893495](https://github.com/Halino/snapmaker-orca-remote-slice/actions/runs/49749893495). The [Windows patch at the build commit](https://github.com/Halino/snapmaker-orca-remote-slice/blob/5233a3ba8a7a4040de83b865a1dd3b4ea52f6184/menu.patch) is identical to the release patch. The transfer helper is unchanged from Beta 2. Compare downloads against [SHA256SUMS.txt](https://github.com/Halino/snapmaker-orca-remote-slice/releases/download/v2.4.2-remote-beta.3/SHA256SUMS.txt).
 
-The new multi-plate menu and background G-code import were built by [run 49749893495](https://github.com/Halino/snapmaker-orca-remote-slice/actions/runs/49749893495) using [the test revision](https://github.com/Halino/snapmaker-orca-remote-slice/tree/5233a3ba8a7a4040de83b865a1dd3b4ea52f6184). These changes are in the source on `main`. The current public Windows download remains Beta 2.
-
-To reproduce Beta 2, use the [source of the matching release](https://github.com/Halino/snapmaker-orca-remote-slice/archive/refs/tags/v2.4.2-remote-beta.2.zip) with the pinned Snapmaker sources above. For a complete checkout with LFS files and profiles, use Git LFS and the following commands from the repository root.
+To reproduce Beta 3, use the [source of the matching release](https://github.com/Halino/snapmaker-orca-remote-slice/archive/refs/tags/v2.4.2-remote-beta.3.zip) with the pinned Snapmaker sources above. For a complete checkout with LFS files and profiles, use Git LFS and the following commands from the repository root.
 
 ```sh
 git lfs install
@@ -78,7 +76,7 @@ The server uses Python's standard library and extracts the official Linux x86-64
 
 1. Start the server and verify its health using the three personal certificate files from the client directory. Use `curl --noproxy '*' --cacert server.crt --cert client.crt --key client.key "https://$ORCA_BIND_IP:19443/health"` with the actual address in the variable.
 2. On the Windows test installation select a non-empty plate and choose **Slice on server**. Confirm that the panel updates and the current project remains editable. Verify the file contains only the requested plate's G-code.
-3. Change an object, run the operation again and compare the updated preview. Test a second plate and a multi-colour U1 project. Verify that local slicing still works.
+3. Change an object, run the operation again and compare the updated preview. Use **Slice all on server** on two different plates, verify both thumbnails and check each G-code file against its plate. Test a multi-colour U1 project and cancel a large import to check that the previous preview is still available. Verify that local slicing still works.
 4. Verify rejection of a project containing post-processing commands without executing those commands. Check that the model is preserved on failure. No physical print is needed for these checks.
 
 ## Attribution

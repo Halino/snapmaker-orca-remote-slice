@@ -1,8 +1,8 @@
 # Remote slicing for Snapmaker Orca 2.4.2
 
-[Docker image](https://github.com/Halino/snapmaker-orca-remote-slice/pkgs/container/snapmaker-orca-remote-slice) · [Compose](server/docker-compose.yml) · [Download Windows x64](https://github.com/Halino/snapmaker-orca-remote-slice/releases/download/v2.4.2-remote-beta.2/OrcaRemote-2.4.2-Windows-x64.zip) · [All downloads and checksums](https://github.com/Halino/snapmaker-orca-remote-slice/releases/tag/v2.4.2-remote-beta.2) · [Build from source](BUILD.md)
+[Docker image](https://github.com/Halino/snapmaker-orca-remote-slice/pkgs/container/snapmaker-orca-remote-slice) · [Compose](server/docker-compose.yml) · [DLL for Beta 2 users](https://github.com/Halino/snapmaker-orca-remote-slice/releases/download/v2.4.2-remote-beta.3/Snapmaker_Orca.dll) · [Download Windows x64](https://github.com/Halino/snapmaker-orca-remote-slice/releases/download/v2.4.2-remote-beta.3/OrcaRemote-2.4.2-Windows-x64.zip) · [All downloads and checksums](https://github.com/Halino/snapmaker-orca-remote-slice/releases/tag/v2.4.2-remote-beta.3) · [Build from source](BUILD.md)
 
-Choose **Slice on server** from the [arrow next to Slice plate](docs/menu.png). Orca sends a copy of the project to your Linux server, which slices the selected plate. The toolpaths open in **Preview** in the same window. Switch back to **Prepare** to keep editing. The main slicing button still runs locally.
+Open the [arrow next to Slice plate](docs/plates-menu.png). Choose **Slice on server** for the selected plate or **Slice all on server** for all eligible plates. The toolpaths open in **Preview** in the same window. Switch back to **Prepare** to keep editing. The main slicing button still runs locally.
 
 **Unofficial beta for Snapmaker U1 and [Snapmaker Orca 2.4.2](https://github.com/Snapmaker/OrcaSlicer/releases/tag/v2.4.2) only.** Use a Linux x86-64 server with Docker Compose v2 on a trusted network. All messages added by this beta are in English. Orca keeps its existing language setting. No print starts automatically.
 
@@ -14,9 +14,7 @@ Choose **Slice on server** from the [arrow next to Slice plate](docs/menu.png). 
 
 ![Four-colour test plate with toolpaths, filament use and estimated print time in the original Orca window under Wine](docs/preview.png)
 
-## Multi-plate preview in the current source
-
-The downloadable Beta 2 client above includes **Slice on server**. The [current patches](BUILD.md) also add [**Slice all on server**](docs/plates-menu.png). The new Windows DLL is under local evaluation. Both versions use the same public server image.
+## Multi-plate preview in Beta 3
 
 - Select **Slice all on server** to queue eligible plates. Orca skips empty or blocked plates, exports the project once and uploads that snapshot for each plate. The server handles one request at a time and removes its files after every response.
 - The selected plate runs last when eligible. Orca builds the 3D view once at the end. Use the [plate thumbnails in Preview](docs/plates-preview.png) to inspect the other results and return to **Prepare** to edit the model.
@@ -29,7 +27,7 @@ The Windows build was tested under Wine with a four-colour project, two differen
 
 | Component | Purpose |
 | --- | --- |
-| `Snapmaker_Orca.dll` | Adds the menu item, progress panel and in-place preview. Keep the original launcher. |
+| `Snapmaker_Orca.dll` | Adds both server commands, progress dialogs and in-place preview. Keep the original launcher. |
 | `OrcaRemote/orca-u1.exe` | Authenticates with a client certificate, uploads the project and saves the sliced archive in Documents. |
 | [Docker service](server/) | Runs Snapmaker's Linux 2.4.2 CLI on the CPU. Reads live progress from Orca and reports container RAM and CPU use where cgroup v2 is available. |
 
@@ -37,7 +35,9 @@ Each request includes the full project and slices one plate. Both ends use mutua
 
 ## Upgrading an existing installation
 
-Keep the certificates and the backup of the original DLL. Close Orca, back up both modified Windows files and replace them together from the [Windows ZIP](https://github.com/Halino/snapmaker-orca-remote-slice/releases/download/v2.4.2-remote-beta.2/OrcaRemote-2.4.2-Windows-x64.zip). Copy only `Snapmaker_Orca.dll` and `OrcaRemote\orca-u1.exe` from its `Snapmaker_Orca` folder. Leave `snapmaker-orca.exe` in place.
+**From Beta 2 on Windows**, save your work and close Orca. Back up the current DLL separately from the original DLL. Replace only [Snapmaker_Orca.dll](https://github.com/Halino/snapmaker-orca-remote-slice/releases/download/v2.4.2-remote-beta.3/Snapmaker_Orca.dll) in the folder containing `snapmaker-orca.exe`. The usual location is `C:\Program Files\Snapmaker_Orca`. Keep your launcher, `OrcaRemote\orca-u1.exe`, certificates and server configuration.
+
+**From an older beta**, back up both modified files and copy `Snapmaker_Orca.dll` and `OrcaRemote\orca-u1.exe` from the [Windows ZIP](https://github.com/Halino/snapmaker-orca-remote-slice/releases/download/v2.4.2-remote-beta.3/OrcaRemote-2.4.2-Windows-x64.zip). Keep the original launcher and your certificates. For a first installation, follow the server and desktop steps below.
 
 To switch an existing worker to the published image, back up your Compose file and keep your certificates. Set `ORCA_BIND_IP` in `.env` and preserve any custom CPU, memory, port or TLS mount settings. Compare the [Compose file](server/docker-compose.yml) with yours before replacing it. The default expects `./tls` next to the file. While the worker is idle, run `docker compose config -q`, `docker compose pull` and `docker compose up -d --wait`. A working Beta 2 server is already compatible.
 
@@ -86,7 +86,7 @@ For Komodo, put the `orca-u1-server` directory on the target host, including the
 
 ## 2. Update the installed Windows application
 
-1. Download [OrcaRemote-2.4.2-Windows-x64.zip](https://github.com/Halino/snapmaker-orca-remote-slice/releases/download/v2.4.2-remote-beta.2/OrcaRemote-2.4.2-Windows-x64.zip). In PowerShell, compare the result of `Get-FileHash .\OrcaRemote-2.4.2-Windows-x64.zip` with [SHA256SUMS.txt](https://github.com/Halino/snapmaker-orca-remote-slice/releases/download/v2.4.2-remote-beta.2/SHA256SUMS.txt) and extract the ZIP. Both custom binaries are unsigned. The separate DLL asset is for an existing installation with the matching helper.
+1. Download [OrcaRemote-2.4.2-Windows-x64.zip](https://github.com/Halino/snapmaker-orca-remote-slice/releases/download/v2.4.2-remote-beta.3/OrcaRemote-2.4.2-Windows-x64.zip). In PowerShell, compare the result of `Get-FileHash .\OrcaRemote-2.4.2-Windows-x64.zip` with [SHA256SUMS.txt](https://github.com/Halino/snapmaker-orca-remote-slice/releases/download/v2.4.2-remote-beta.3/SHA256SUMS.txt) and extract the ZIP. Both custom binaries are unsigned. The separate DLL asset is for an existing installation with the matching helper.
 2. Transfer the entire personal `Orca-U1` directory created above to `%LOCALAPPDATA%\Orca-U1`. For example, in PowerShell, replace the username and server address in `scp -r user@SERVER_IP:Orca-U1 "$env:LOCALAPPDATA"`. Keep these files private and separate from Program Files.
 3. Close all Orca windows. Open the directory containing `snapmaker-orca.exe`, normally `C:\Program Files\Snapmaker_Orca`. In PowerShell, verify the original DLL before installing for the first time.
 
@@ -111,13 +111,15 @@ Snapmaker_Orca/
 
 Open a U1 project or add a cube to an empty plate. Click the arrow next to **Slice plate** and choose **Slice on server**. The [progress panel](docs/progress.png) shows the plate, input size, elapsed time, stage, percentage and server resource use. It can stay at the same percentage while a long step runs. CPU is expressed in equivalent cores. The percentage comes from Orca. It measures the server calculation, excluding the download and local rendering.
 
-The result is also saved as `U1-p<plate>-<date>-<time>.gcode.3mf` in Documents. Check toolpaths and object positions, return to **Prepare**, change the model and slice again. Inspect actual tool and filament assignments before printing. Upstream 2.4.2 can write `1 1 1 1` in [filament_maps](https://github.com/Snapmaker/OrcaSlicer/blob/v2.4.2/src/libslic3r/Format/bbs_3mf.cpp#L7983-L7991) even for a four-tool G-code file.
+To test **Slice all on server**, use two distinct plates and switch between their thumbnails in Preview. Move an object on one plate and repeat the operation. Only that plate’s toolpaths should change.
+
+Each result is also saved as `U1-p<plate>-<date>-<time>.gcode.3mf` in Documents. Check toolpaths and object positions, return to **Prepare**, change the model and slice again. Inspect actual tool and filament assignments before printing. Upstream 2.4.2 can write `1 1 1 1` in [filament_maps](https://github.com/Snapmaker/OrcaSlicer/blob/v2.4.2/src/libslic3r/Format/bbs_3mf.cpp#L7983-L7991) even for a four-tool G-code file.
 
 ## Troubleshooting and rollback
 
 | Symptom | Check |
 | --- | --- |
-| Missing menu or helper | Verify the DLL version, the folder layout and that the original launcher was restarted. Update both files as a pair. |
+| Missing menu or helper | Verify the DLL version, the folder layout and that the original launcher was restarted. Use the full Windows ZIP if the helper is missing or predates Beta 2. |
 | Connection or certificate failure | Check the IP, TCP 19443 and the three files in the personal directory. Check `docker compose logs --tail 20 slicer`. |
 | HTTP 409 | Only one job runs at a time. Retry after it completes. |
 | HTTP 413, 422 or 504 | Upload a complete unsliced U1 project up to 512 MiB, without post-processing scripts. Check the returned error and available container memory. Slicing has a 30-minute limit. |
