@@ -14,6 +14,17 @@ Choose **Slice on server** from the [arrow next to Slice plate](docs/menu.png). 
 
 ![Four-colour test plate with toolpaths, filament use and estimated print time in the original Orca window under Wine](docs/preview.png)
 
+## Multi-plate preview in the current source
+
+The downloadable Beta 2 client above includes **Slice on server**. The [current patches](BUILD.md) also add [**Slice all on server**](docs/plates-menu.png). The new Windows DLL is under local evaluation. Both versions use the same public server image.
+
+- Select **Slice all on server** to queue eligible plates. Orca skips empty or blocked plates, exports the project once and uploads that snapshot for each plate. The server handles one request at a time and removes its files after every response.
+- The selected plate runs last when eligible. Orca builds the 3D view once at the end. Use the [plate thumbnails in Preview](docs/plates-preview.png) to inspect the other results and return to **Prepare** to edit the model.
+- Local extraction and G-code reading run in the background. The dialog shows MiB or lines processed, percentage and elapsed time. Cancel during import to stop the queue. Failed jobs also stop the queue. Already downloaded files stay in Documents.
+- During **Building 3D toolpaths**, Orca draws the result on the desktop. This step can still pause the UI. The patch respects **GPU-accelerated G-code preview** in Preferences. The desktop still needs enough memory for the imported plates.
+
+The Windows build was tested under Wine with a four-colour project, two different plates, cancellation and another run after moving one object. Native Windows and physical printing still need testing.
+
 ## What runs where
 
 | Component | Purpose |
@@ -22,7 +33,7 @@ Choose **Slice on server** from the [arrow next to Slice plate](docs/menu.png). 
 | `OrcaRemote/orca-u1.exe` | Authenticates with a client certificate, uploads the project and saves the sliced archive in Documents. |
 | [Docker service](server/) | Runs Snapmaker's Linux 2.4.2 CLI on the CPU. Reads live progress from Orca and reports container RAM and CPU use where cgroup v2 is available. |
 
-The full project, including all plates, goes to the server. Only the selected plate is sliced. Both ends use mutual TLS. The application stores each job in a temporary RAM filesystem and removes it when finished. Local output files remain in Documents. Use a trusted private network and protect client keys. Only send projects you trust.
+Each request includes the full project and slices one plate. Both ends use mutual TLS. The application stores each job in a temporary RAM filesystem and removes it when finished. Local output files remain in Documents. Use a trusted private network and protect client keys. Only send projects you trust.
 
 ## Upgrading an existing installation
 

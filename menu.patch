@@ -1,12 +1,11 @@
 diff --git a/src/slic3r/GUI/MainFrame.cpp b/src/slic3r/GUI/MainFrame.cpp
-index f773b27..ee08e21 100644
+index f773b27..c0635b4 100644
 --- a/src/slic3r/GUI/MainFrame.cpp
 +++ b/src/slic3r/GUI/MainFrame.cpp
-@@ -74,6 +74,15 @@
+@@ -74,6 +74,14 @@
  #include "DailyTips.hpp"
  
  #ifdef _WIN32
-+#include <wx/busyinfo.h>
 +#include <wx/gauge.h>
 +#include <wx/process.h>
 +#include <wx/stattext.h>
@@ -18,14 +17,14 @@ index f773b27..ee08e21 100644
  #include <dbt.h>
  #include <shlobj.h>
  #include <shellapi.h>
-@@ -1752,6 +1761,88 @@ bool MainFrame::can_reslice() const
+@@ -1752,6 +1760,88 @@ bool MainFrame::can_reslice() const
      return (m_plater != nullptr) && !m_plater->model().objects.empty();
  }
  
 +#ifdef _WIN32
-+static int run_server_slice(wxWindow* parent, const wxString& command, int plate, double size_mib, wxString& diagnostic)
++static int run_server_slice(wxWindow* parent, const wxString& title, const wxString& command, int plate, double size_mib, wxString& diagnostic)
 +{
-+    wxDialog dialog(parent, wxID_ANY, "Slice on server", wxDefaultPosition, wxDefaultSize, wxCAPTION | wxBORDER_SIMPLE);
++    wxDialog dialog(parent, wxID_ANY, title, wxDefaultPosition, wxDefaultSize, wxCAPTION | wxBORDER_SIMPLE);
 +    dialog.SetEscapeId(wxID_NONE);
 +    dialog.Bind(wxEVT_CLOSE_WINDOW, [](wxCloseEvent& e) { e.Veto(); });
 +    const int gap = dialog.FromDIP(16);
@@ -107,7 +106,7 @@ index f773b27..ee08e21 100644
  wxBoxSizer* MainFrame::create_side_tools()
  {
      enable_multi_machine = wxGetApp().is_enable_multi_machine();
-@@ -1795,20 +1886,18 @@ wxBoxSizer* MainFrame::create_side_tools()
+@@ -1795,20 +1885,18 @@ wxBoxSizer* MainFrame::create_side_tools()
      //     });
      // });
  
@@ -139,7 +138,7 @@ index f773b27..ee08e21 100644
  
      m_print_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event)
          {
-@@ -1846,7 +1935,7 @@ wxBoxSizer* MainFrame::create_side_tools()
+@@ -1846,7 +1934,7 @@ wxBoxSizer* MainFrame::create_side_tools()
                   wxPostEvent(m_plater, SimpleEvent(EVT_GLTOOLBAR_PRINT_MULTI_MACHINE));*/
          });
  
@@ -148,14 +147,12 @@ index f773b27..ee08e21 100644
          {
              SidePopup* p = new SidePopup(this);
              SideButton* slice_all_btn = new SideButton(p, _L("Slice all"), "");
-@@ -1873,6 +1962,66 @@ wxBoxSizer* MainFrame::create_side_tools()
+@@ -1873,6 +1961,105 @@ wxBoxSizer* MainFrame::create_side_tools()
                  });
              p->append_button(slice_all_btn);
              p->append_button(slice_plate_btn);
 +#ifdef _WIN32
-+            auto *remote = new SideButton(p, "Slice on server");
-+            remote->SetCornerRadius(0);
-+            remote->Bind(wxEVT_BUTTON, [this, p, prepare_flow](wxCommandEvent&) {
++            auto slice_remote = [this, p, prepare_flow](bool all) {
 +                p->Dismiss();
 +                if (!m_plater || m_plater->only_gcode_mode() || m_plater->using_exported_file() ||
 +                    m_plater->is_background_process_slicing() || m_plater->is_export_gcode_scheduled() || !prepare_flow())
@@ -163,10 +160,25 @@ index f773b27..ee08e21 100644
 +
 +                m_plater->exit_gizmo();
 +                m_plater->update(true, true);
-+                const int index = m_plater->get_partplate_list().get_curr_plate_index();
-+                if (!m_plater->guard_before_slice_plate() || !m_plater->is_plate_sliceable(index) ||
-+                    m_plater->has_incompatible_mixed_filament_in_use())
++                auto& plates = m_plater->get_partplate_list();
++                const int active = plates.get_curr_plate_index();
++                std::vector<int> queue;
++                if (all) {
++                    if (!m_plater->guard_before_slice_all())
++                        return;
++                    // Use Orca's own eligibility checks. Render only once, on the original plate if possible.
++                    for (int i = 0; i < plates.get_plate_count(); ++i)
++                        if (i != active && m_plater->is_plate_sliceable(i))
++                            queue.push_back(i);
++                } else if (!m_plater->guard_before_slice_plate()) {
 +                    return;
++                }
++                if (m_plater->is_plate_sliceable(active))
++                    queue.push_back(active);
++                if (queue.empty()) {
++                    wxMessageBox("No eligible plates to slice.", "Slice on server", wxOK | wxICON_INFORMATION, this);
++                    return;
++                }
 +
 +                const auto &paths = wxStandardPaths::Get();
 +                const wxString client = wxFileName(paths.GetExecutablePath()).GetPath() + "\\OrcaRemote\\orca-u1.exe";
@@ -174,60 +186,88 @@ index f773b27..ee08e21 100644
 +                    wxMessageBox("Cannot find " + client, "Slice on server", wxOK | wxICON_ERROR, this);
 +                    return;
 +                }
-+                const wxString stem = wxString::Format("U1-p%d-", index + 1) + wxDateTime::Now().Format("%Y%m%d-%H%M%S");
-+                const wxString preview = wxFileName(paths.GetDocumentsDir(), stem + ".gcode.3mf").GetFullPath();
++                if (all && m_plater->is_preview_shown())
++                    m_plater->select_view_3D("3D", true);
 +                const auto snapshot = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("orca-%%%%-%%%%-%%%%.3mf");
-+                const auto strategy = SaveStrategy::Silence | SaveStrategy::SplitModel | SaveStrategy::SkipAuxiliary;
-+                if (m_plater->export_3mf(snapshot, strategy) != 0) {
++                Slic3r::ScopeGuard cleanup([&] {
 +                    if (wxFileExists(from_path(snapshot)))
 +                        wxRemoveFile(from_path(snapshot));
++                });
++                const auto strategy = SaveStrategy::Silence | SaveStrategy::SplitModel | SaveStrategy::SkipAuxiliary;
++                if (m_plater->export_3mf(snapshot, strategy) != 0) {
 +                    wxMessageBox("Cannot export the project.", "Slice on server", wxOK | wxICON_ERROR, this);
 +                    return;
 +                }
-+                const auto revision = m_plater->undo_redo_stack_main().active_snapshot_time();
-+                const wxString cmd = wxString::Format("\"%s\" -plate %d -out \"%s\" \"%s\"",
-+                                                      client, index + 1, preview, from_path(snapshot));
-+                wxString diagnostic;
 +                const auto bytes = wxFileName(from_path(snapshot)).GetSize().GetValue();
-+                const int status = run_server_slice(this, cmd, index + 1, bytes / 1048576.0, diagnostic);
-+                wxRemoveFile(from_path(snapshot));
-+                if (status != 0 || !wxFileExists(preview)) {
-+                    wxMessageBox(diagnostic.empty() ? wxString("Remote slicing failed.") : diagnostic,
-+                                 "Slice on server", wxOK | wxICON_ERROR, this);
-+                    return;
-+                }
-+                if (!diagnostic.empty())
-+                    wxMessageBox(diagnostic, "Slice on server", wxOK | wxICON_WARNING, this);
-+                try {
-+                    wxBusyInfo busy(wxString::Format("Loading preview for plate %d...", index + 1), this);
-+                    if (m_plater->undo_redo_stack_main().active_snapshot_time() == revision &&
-+                        m_plater->load_server_preview(preview, index))
++                const wxString stamp = wxDateTime::Now().Format("%Y%m%d-%H%M%S");
++                wxString warnings;
++                for (size_t job = 0; job < queue.size(); ++job) {
++                    const int index = queue[job];
++                    const wxString label = wxString::Format("Plate %d", index + 1);
++                    const wxString title = all ? wxString::Format("Slice all on server (%d of %d)", int(job + 1), int(queue.size()))
++                                               : wxString("Slice on server");
++                    if ((plates.get_curr_plate_index() != index && m_plater->select_plate(index, false) != 0) ||
++                        plates.get_curr_plate_index() != index || !m_plater->is_plate_sliceable(index) ||
++                        m_plater->has_incompatible_mixed_filament_in_use()) {
++                        wxMessageBox(warnings + label + " cannot be sliced. Stopping here.", title, wxOK | wxICON_WARNING, this);
 +                        return;
-+                } catch (const std::exception &e) {
-+                    wxMessageBox(from_u8(e.what()) + "\n" + preview, "Slice on server", wxOK | wxICON_ERROR, this);
++                    }
++                    const auto revision = m_plater->undo_redo_stack_main().active_snapshot_time();
++                    const wxString stem = wxString::Format("U1-p%d-", index + 1) + stamp;
++                    const wxString preview = wxFileName(paths.GetDocumentsDir(), stem + ".gcode.3mf").GetFullPath();
++                    const wxString cmd = wxString::Format("\"%s\" -plate %d -out \"%s\" \"%s\"",
++                                                          client, index + 1, preview, from_path(snapshot));
++                    wxString diagnostic;
++                    const int status = run_server_slice(this, title, cmd, index + 1, bytes / 1048576.0, diagnostic);
++                    if (status != 0 || !wxFileExists(preview)) {
++                        wxMessageBox(warnings + label + ": " + (diagnostic.empty() ? wxString("Remote slicing failed.") : diagnostic),
++                                     title, wxOK | wxICON_ERROR, this);
++                        return;
++                    }
++                    if (!diagnostic.empty())
++                        warnings += label + ": " + diagnostic + "\n";
++                    try {
++                        if (m_plater->undo_redo_stack_main().active_snapshot_time() == revision &&
++                            m_plater->load_server_preview(preview, index, job + 1 == queue.size()))
++                            continue;
++                    } catch (const std::exception& e) {
++                        wxMessageBox(warnings + label + ": " + from_u8(e.what()) + "\n" + preview, title, wxOK | wxICON_ERROR, this);
++                        return;
++                    }
++                    wxMessageBox(warnings + label + " preview stopped. The result is saved in:\n" + preview,
++                                 title, wxOK | wxICON_INFORMATION, this);
 +                    return;
 +                }
-+                wxMessageBox("Could not attach the preview to the active plate. The result is saved in:\n" + preview,
-+                             "Slice on server", wxOK | wxICON_WARNING, this);
-+            });
++                if (!warnings.empty())
++                    wxMessageBox(warnings, "Slicing warnings", wxOK | wxICON_WARNING, this);
++            };
++            auto* remote = new SideButton(p, "Slice on server");
++            auto* remote_all = new SideButton(p, "Slice all on server");
++            remote->SetCornerRadius(0);
++            remote_all->SetCornerRadius(0);
++            remote->Bind(wxEVT_BUTTON, [slice_remote](wxCommandEvent&) { slice_remote(false); });
++            remote_all->Bind(wxEVT_BUTTON, [slice_remote](wxCommandEvent&) { slice_remote(true); });
 +            p->append_button(remote);
++            p->append_button(remote_all);
 +#endif
              p->Popup(m_slice_btn);
          }
      );
 diff --git a/src/slic3r/GUI/Plater.cpp b/src/slic3r/GUI/Plater.cpp
-index e8894df..45c5a45 100644
+index e8894df..d18da03 100644
 --- a/src/slic3r/GUI/Plater.cpp
 +++ b/src/slic3r/GUI/Plater.cpp
-@@ -48,6 +48,7 @@
+@@ -48,6 +48,9 @@
  #include <boost/uuid/uuid_io.hpp>
  
  #include <wx/sizer.h>
 +#include <wx/file.h>
++#include <wx/filename.h>
++#include <wx/stopwatch.h>
  #include <wx/stattext.h>
  #include <wx/button.h>
  #include <wx/bmpcbox.h>
-@@ -19222,6 +19223,93 @@ void Plater::extract_config_from_project()
+@@ -19222,6 +19225,186 @@ void Plater::extract_config_from_project()
          load_files({ into_path(input_file) }, LoadStrategy::LoadConfig);
  }
  
@@ -254,52 +294,141 @@ index e8894df..45c5a45 100644
 +}
 +
 +#ifdef _WIN32
-+bool Plater::load_server_preview(const wxString& filename, int plate_index)
++bool Plater::load_server_preview(const wxString& filename, int plate_index, bool show_preview)
 +{
-+    if (p->is_slicing_in_progress() || is_export_gcode_scheduled() || only_gcode_mode() || using_exported_file() ||
-+        p->partplate_list.get_curr_plate_index() != plate_index || !is_plate_sliceable(plate_index))
++    auto can_attach = [&] {
++        return !p->is_slicing_in_progress() && !is_export_gcode_scheduled() && !only_gcode_mode() &&
++               !using_exported_file() && p->partplate_list.get_curr_plate_index() == plate_index &&
++               is_plate_sliceable(plate_index);
++    };
++    if (!can_attach() || (p->update_background_process(true) & priv::UPDATE_BACKGROUND_PROCESS_INVALID))
 +        return false;
 +
-+    // Bind the print and preview to the active plate, just like local slicing.
-+    const unsigned state = p->update_background_process(true);
-+    if (state & priv::UPDATE_BACKGROUND_PROCESS_INVALID)
-+        return false;
-+
-+    wxBusyCursor busy;
 +    PartPlate* plate = p->partplate_list.get_curr_plate();
++    const auto revision = undo_redo_stack_main().active_snapshot_time();
 +    const std::string path = plate->get_tmp_gcode_path();
-+    {
-+        // Stream only the requested plate to Orca's own temporary G-code path.
-+        // Never use an archive member name as a disk path.
-+        const std::string entry = "Metadata/plate_" + std::to_string(plate_index + 1) + ".gcode";
-+        mz_zip_archive archive{};
-+        if (!open_zip_reader(&archive, into_u8(filename)))
-+            return false;
-+        Slic3r::ScopeGuard close([&] { close_zip_reader(&archive); });
-+        const int file = mz_zip_reader_locate_file(&archive, entry.c_str(), nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE);
-+        wxTempFile output(from_u8(path));
-+        auto write = [](void* dest, mz_uint64, const void* data, size_t size) -> size_t {
-+            return static_cast<wxTempFile*>(dest)->Write(data, size) ? size : 0;
++    const Vec3d origin = plate->fff_print()->get_plate_origin();
++    const bool bbl = wxGetApp().preset_bundle->is_bbl_vendor();
++    GCodeProcessor::s_IsBBLPrinter = bbl;
++
++    // Stage only this plate, beside Orca's own G-code. Keep the previous preview intact on cancellation.
++    const std::string entry = "Metadata/plate_" + std::to_string(plate_index + 1) + ".gcode";
++    mz_zip_archive archive{};
++    if (!open_zip_reader(&archive, into_u8(filename)))
++        throw std::runtime_error("Cannot open the downloaded archive.");
++    Slic3r::ScopeGuard close([&] { close_zip_reader(&archive); });
++    const int file = mz_zip_reader_locate_file(&archive, entry.c_str(), nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE);
++    mz_zip_archive_file_stat stat{};
++    if (file < 0 || !mz_zip_reader_file_stat(&archive, file, &stat) || !stat.m_uncomp_size)
++        throw std::runtime_error("The archive does not contain this plate's G-code.");
++
++    wxFile output;
++    const wxString temp = wxFileName::CreateTempFileName(from_u8(path), &output);
++    if (temp.empty())
++        throw std::runtime_error("Cannot create the temporary G-code file.");
++    Slic3r::ScopeGuard cleanup([&] {
++        if (output.IsOpened())
++            output.Close();
++        if (wxFileExists(temp))
++            wxRemoveFile(temp);
++    });
++    const std::string staging = into_u8(temp);
++    struct Transfer {
++        wxFile& output;
++        std::atomic<bool> cancel{false};
++        std::atomic<size_t> bytes{0};
++        std::atomic<size_t> lines{0};
++        std::atomic<size_t> parsed{0};
++    } progress{output};
++    auto processor = std::make_unique<GCodeProcessor>();
++    processor->set_xy_offset(origin(0), origin(1));
++    auto worker = std::async(std::launch::async, [&] {
++        auto write = [](void* context, mz_uint64 offset, const void* data, size_t size) -> size_t {
++            auto& state = *static_cast<Transfer*>(context);
++            if (state.cancel || state.output.Write(data, size) != size)
++                return 0;
++            const auto* begin = static_cast<const char*>(data);
++            state.lines += std::count(begin, begin + size, '\n');
++            state.bytes = offset + size;
++            return size;
 +        };
-+        if (file < 0 || !output.IsOpened() || !mz_zip_reader_extract_to_callback(&archive, file, write, &output, 0))
-+            return false;
++        if (!mz_zip_reader_extract_to_callback(&archive, file, write, &progress, 0) || !output.Close())
++            throw std::runtime_error("Cannot extract G-code. Check free disk space.");
 +
-+        reset_gcode_toolpaths();
-+        if (!output.Commit())
-+            return false;
++        // Count lines during extraction to avoid repeatedly reallocating millions of vertices.
++        auto& parsed = processor->result();
++        parsed.lines_ends.reserve(progress.lines.load());
++        parsed.moves.reserve(progress.lines.load() + 1);
++        processor->process_file(staging, [&] {
++            if (progress.cancel)
++                throw std::runtime_error("Preview cancelled.");
++            progress.parsed = parsed.lines_ends.size();
++        });
++        if (parsed.moves.size() < 2 || parsed.lines_ends.size() != progress.lines.load())
++            throw std::runtime_error("Incomplete G-code preview.");
++    });
++
++    wxDialog dialog(this, wxID_ANY, wxString::Format("Loading preview for plate %d", plate_index + 1));
++    const int gap = dialog.FromDIP(14);
++    auto* layout = new wxBoxSizer(wxVERTICAL);
++    auto* stage = new wxStaticText(&dialog, wxID_ANY, "Unpacking G-code...", wxDefaultPosition,
++                                   wxDefaultSize, wxST_NO_AUTORESIZE);
++    auto* gauge = new wxGauge(&dialog, wxID_ANY, 100, wxDefaultPosition, dialog.FromDIP(wxSize(410, 12)), wxGA_SMOOTH);
++    layout->Add(stage, 0, wxEXPAND | wxALL, gap);
++    layout->Add(gauge, 0, wxEXPAND | wxLEFT | wxRIGHT, gap);
++    layout->Add(new wxButton(&dialog, wxID_CANCEL, "Cancel"), 0, wxALIGN_RIGHT | wxALL, gap);
++    dialog.SetSizerAndFit(layout);
++    dialog.CentreOnParent();
++    wxStopWatch elapsed;
++    wxTimer timer(&dialog);
++    dialog.Bind(wxEVT_TIMER, [&](wxTimerEvent&) {
++        if (worker.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready) {
++            timer.Stop();
++            dialog.EndModal(wxID_OK);
++            return;
++        }
++        const size_t bytes = progress.bytes.load();
++        const bool reading = bytes == stat.m_uncomp_size;
++        const size_t done = reading ? progress.parsed.load() : bytes;
++        const size_t total = reading ? progress.lines.load() : stat.m_uncomp_size;
++        const int percent = total ? int(100.0 * done / total) : 0;
++        const long seconds = elapsed.Time() / 1000;
++        const wxString detail = reading ? wxString::Format("Reading G-code   %.0f / %.0f lines", double(done), double(total))
++                                        : wxString::Format("Unpacking G-code   %.1f / %.1f MiB", done / 1048576.0, total / 1048576.0);
++        stage->SetLabel(wxString::Format("%s     %d%%     %02ld:%02ld", detail, percent, seconds / 60, seconds % 60));
++        gauge->SetValue(percent);
++    }, timer.GetId());
++    timer.Start(100);
++    if (dialog.ShowModal() != wxID_OK) {
++        timer.Stop();
++        progress.cancel = true;
++        worker.wait();
++        return false;
 +    }
++    worker.get();
++    if (undo_redo_stack_main().active_snapshot_time() != revision || !can_attach() ||
++        p->partplate_list.get_curr_plate() != plate)
++        return false;
 +
-+    // Use the existing G-code parser with the plate's XY offset. Opening the
-+    // archive as a project here would discard the user's editable model.
++    // Only the GUI thread changes the plate or touches the OpenGL viewer.
++    reset_gcode_toolpaths();
++    if (Slic3r::rename_file(staging, path))
++        throw std::runtime_error("Cannot replace the plate's G-code.");
 +    Print& print = *plate->fff_print();
 +    auto* result = plate->get_slice_result();
 +    plate->update_slice_result_valid_state(false);
 +    print.set_gcode_file_invalidated();
++    print.is_BBL_printer() = bbl;
 +    result->reset();
-+    print.is_BBL_printer() = wxGetApp().preset_bundle->is_bbl_vendor();
-+    print.export_gcode_from_previous_file(path, result);
-+    if (result->moves.empty())
-+        return false;
++    // 2.4.2 has a copy-only result assignment. Transfer the two large buffers separately.
++    auto& parsed = processor->result();
++    auto moves = std::move(parsed.moves);
++    auto lines = std::move(parsed.lines_ends);
++    *result = parsed;
++    result->moves = std::move(moves);
++    result->lines_ends = std::move(lines);
++    result->filename = path;
++    processor.reset();
 +    auto& stats = print.print_statistics();
 +    stats = PrintStatistics();
 +    stats.estimated_normal_print_time = get_time_dhms(result->print_statistics.modes.front().time);
@@ -310,9 +439,13 @@ index e8894df..45c5a45 100644
 +    plate->update_slice_result_valid_state(true);
 +    p->partplate_list.set_filament_group_dirty(false);
 +    p->m_slice_all = false;
-+    p->preview->set_skip_toolpath_preview(false);
-+    p->preview->reload_print(false);
-+    select_view_3D("Preview", true);
++    if (show_preview) {
++        wxBusyInfo rendering(wxString::Format("Building 3D toolpaths for plate %d...", plate_index + 1), this);
++        p->preview->set_skip_toolpath_preview(false);
++        // Let Orca initialize its OpenGL canvas before loading the paths for the first time.
++        p->preview->refresh_print();
++        select_view_3D("Preview", true);
++    }
 +    p->main_frame->update_slice_print_status(MainFrame::eEventSliceUpdate);
 +    return true;
 +}
@@ -321,7 +454,7 @@ index e8894df..45c5a45 100644
  void Plater::load_gcode()
  {
      // Ask user for a gcode file name.
-@@ -19319,24 +19407,7 @@ void Plater::load_gcode(const wxString& filename)
+@@ -19319,24 +19502,7 @@ void Plater::load_gcode(const wxString& filename)
  
      //BBS: add cost info when drag in gcode
      //Snapmaker: add weight, filament length info
@@ -348,7 +481,7 @@ index e8894df..45c5a45 100644
      current_print.set_gcode_file_ready();
  
 diff --git a/src/slic3r/GUI/Plater.hpp b/src/slic3r/GUI/Plater.hpp
-index 68d72ec..efd8941 100644
+index 68d72ec..48d80e1 100644
 --- a/src/slic3r/GUI/Plater.hpp
 +++ b/src/slic3r/GUI/Plater.hpp
 @@ -353,6 +353,9 @@ public:
@@ -356,7 +489,7 @@ index 68d72ec..efd8941 100644
      void load_gcode();
      void load_gcode(const wxString& filename);
 +#ifdef _WIN32
-+    bool load_server_preview(const wxString& filename, int plate_index);
++    bool load_server_preview(const wxString& filename, int plate_index, bool show_preview);
 +#endif
      void reload_gcode_from_disk();
      // rebuild the gcode preview with the current pipeline preference
